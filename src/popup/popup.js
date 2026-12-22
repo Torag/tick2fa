@@ -1,9 +1,10 @@
 import { hasMixedScripts } from '../accountUtils.js';
 import { eraseClipboard } from '../clipboard.js';
-import { MIN_MASTER_PASSWORD_LEN, newMasterPasswordError } from '../passwordPolicy.js';
+import { MIN_MASTER_PASSWORD_LEN, newMasterPasswordError, pinError } from '../passwordPolicy.js';
 import { isValidBase32, normalizeBase32 } from '../base32.js';
 import { getTotpWindow, normalizeAlgorithm } from '../totp.js';
 import { scanSingleTotpFromTabImage } from '../totpQrScan.js';
+import { clientToImagePoint, cropRect, normalizeSelection } from '../snipSelection.js';
 import { accountMatchesTabHost, accountTabMatchKind, parseTabHost } from '../urlMatch.js';
 import {
   bindPasswordToggles,
@@ -18,7 +19,7 @@ import {
 const RING_R = 11;
 const RING_C = 2 * Math.PI * RING_R;
 const AUTO_MASK_MS = 3_000;
-const EXPECTED_WORKER_VERSION = 3;
+const EXPECTED_WORKER_VERSION = 4;
 
 const DEFAULT_SETTINGS = {
   autoLockMinutes: 5,
@@ -57,6 +58,7 @@ const OPTION_TITLES = {
 const state = {
   initialized: false,
   locked: true,
+  pin: { set: false, ready: false, attemptsLeft: 0 },
   settings: { ...DEFAULT_SETTINGS },
   accounts: [],
   searchQuery: '',
@@ -225,11 +227,15 @@ function showView(name) {
 
 function clearSensitiveFields(id) {
   if (id === 'accountModal') {
+    endSnip();
     el('accSecret').value = '';
     resetPasswordToggle(el('accSecret'), 'secret');
   } else if (id === 'settingsModal') {
     el('newMasterPw').value = '';
     el('newMasterPwConfirm').value = '';
+    el('newPin').value = '';
+    el('newPinConfirm').value = '';
+    el('pinSetupError').classList.add('hidden');
     resetPasswordToggle(el('newMasterPw'), 'password');
     resetPasswordToggle(el('newMasterPwConfirm'), 'password');
   } else if (id === 'reauthModal') {
@@ -390,6 +396,7 @@ function reportActivity() {
 function lockLocally() {
   clearClipboardNow({ userClicked: false }).catch(() => {});
   clearAllRevealTimers();
+  endSnip();
   state.locked = true;
   state.accounts = [];
   state.renderedCards.clear();
@@ -398,10 +405,47 @@ function lockLocally() {
   state.autoMaskedIds.clear();
   state.lastRenderKeys.clear();
   el('accountList').textContent = '';
+  showLockView();
+  // The PIN may have been removed or used up meanwhile, so ask the worker which form to show.
+  sendMsg({ type: 'VAULT_STATUS' })
+    .then((status) => {
+      if (!state.locked || !status?.pin) return;
+      const changed = Boolean(status.pin.ready) !== Boolean(state.pin?.ready);
+      state.pin = status.pin;
+      // Re-render only when the form must change, so typed digits and open dialogs are kept.
+      if (changed) showLockView();
+    })
+    .catch(() => {});
+}
+
+/** Show the lock screen with the PIN form when a PIN can unlock now, else the master password form. */
+function showLockView({ preferPassword = false } = {}) {
+  const usePin = Boolean(state.pin?.ready) && !preferPassword;
   el('unlockPassword').value = '';
+  el('unlockPin').value = '';
   el('unlockError').classList.add('hidden');
+  el('pinUnlockError').classList.add('hidden');
+  el('pinLockForm').classList.toggle('hidden', !usePin);
+  el('lockForm').classList.toggle('hidden', usePin);
+  el('usePinBtn').classList.toggle('hidden', usePin || !state.pin?.ready);
+  el('lockSubtitle').textContent = usePin
+    ? 'Enter your PIN to view your 2FA codes.'
+    : 'Enter your master password to view your 2FA codes.';
   showView('lock');
-  setTimeout(() => el('unlockPassword').focus(), 20);
+  setTimeout(() => el(usePin ? 'unlockPin' : 'unlockPassword').focus(), 20);
+}
+
+function renderPinSettings() {
+  const pin = state.pin || {};
+  let text = 'Off. You unlock with your master password only.';
+  if (pin.set && pin.ready) text = 'On. Use your PIN to unlock until Chrome closes.';
+  else if (pin.set) text = 'On, but your next unlock needs the master password (Chrome restarted or too many wrong PINs). The PIN works again after that.';
+  el('pinStatusText').textContent = text;
+  el('pinSetupSummary').textContent = pin.set ? 'Change PIN' : 'Set up PIN';
+  el('removePinBtn').classList.toggle('hidden', !pin.set);
+  el('newPin').value = '';
+  el('newPinConfirm').value = '';
+  el('pinSetupError').classList.add('hidden');
 }
 
 /* ---------------- URL Filter & Account List ---------------- */
@@ -953,7 +997,249 @@ function resetAccountForm() {
   el('accPeriod').value = '30';
 }
 
+/* ---------------- Scan QR: a selected area or the whole visible tab ---------------- */
+
+// The tab screenshot lives here only while the user selects an area. endSnip() wipes it.
+// epoch changes on every wipe (sheet closed, tab switched, lock), so a capture or scan that finishes
+// later is dropped; scanSeq drops a selection scan replaced by a newer box.
+const snip = { image: null, start: null, selection: null, pointerId: null, epoch: 0, scanSeq: 0 };
+
+function hideSheetMessages() {
+  el('sheetError').classList.add('hidden');
+  el('sheetStatus').classList.add('hidden');
+  el('snipError').classList.add('hidden');
+  el('snipHint').classList.remove('hidden');
+}
+
+function showSheetError(message) {
+  // While selecting, the message replaces the hint above the screenshot, where it always fits on screen.
+  if (isSnipping()) {
+    el('snipError').textContent = message;
+    el('snipError').classList.remove('hidden');
+    el('snipHint').classList.add('hidden');
+    return;
+  }
+  el('sheetError').textContent = message;
+  el('sheetError').classList.remove('hidden');
+}
+
+async function captureActiveTabPng() {
+  const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+  const activeTab = tabs?.[0];
+  const tabUrl = activeTab?.url || '';
+  if (
+    /^(chrome|chrome-extension|edge|about|devtools):/i.test(tabUrl) ||
+    tabUrl.startsWith('https://chromewebstore.google.com/') ||
+    tabUrl.startsWith('https://chrome.google.com/webstore')
+  ) {
+    throw new Error('Browser system pages cannot be captured. Open a webpage with a 2FA QR code first.');
+  }
+  try {
+    return typeof activeTab?.windowId === 'number'
+      ? await chrome.tabs.captureVisibleTab(activeTab.windowId, { format: 'png' })
+      : await chrome.tabs.captureVisibleTab({ format: 'png' });
+  } catch (capErr) {
+    const msg = capErr?.message || '';
+    if (/activeTab|permission/i.test(msg)) {
+      throw new Error('Tab capture permission unavailable. Click the extension icon while viewing the webpage with the QR code.');
+    }
+    throw new Error(msg ? `Unable to capture tab: ${msg}` : 'Cannot capture this page.');
+  }
+}
+
+function fillFormFromScan(parsed) {
+  switchAddTab('manual');
+  el('accIssuer').value = parsed.issuer;
+  el('accName').value = parsed.name;
+  el('accSecret').value = parsed.secret;
+  resetPasswordToggle(el('accSecret'), 'secret');
+  el('accAlgorithm').value = parsed.algorithm;
+  el('accDigits').value = String(parsed.digits);
+  el('accPeriod').value = String(parsed.period);
+  el('sheetStatus').textContent = 'QR code found — review details and click Save Account.';
+  el('sheetStatus').classList.remove('hidden');
+  el('saveAccountBtn').focus();
+}
+
+function isSnipping() {
+  return !el('snipPanel').classList.contains('hidden');
+}
+
+function loadSnipImage(dataUrl) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Could not show the captured tab.'));
+    img.src = dataUrl;
+  });
+}
+
+function drawSnip() {
+  const canvas = el('snipCanvas');
+  const ctx = canvas.getContext('2d');
+  if (!snip.image || !ctx || canvas.width === 0) return;
+  ctx.drawImage(snip.image, 0, 0);
+  const sel = snip.selection;
+  if (!sel || sel.width < 1 || sel.height < 1) return;
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(snip.image, sel.x, sel.y, sel.width, sel.height, sel.x, sel.y, sel.width, sel.height);
+  ctx.lineWidth = Math.max(2, Math.round(canvas.width / 400));
+  ctx.strokeStyle = '#3b82f6';
+  ctx.strokeRect(sel.x, sel.y, sel.width, sel.height);
+}
+
+function snipCrop() {
+  const canvas = el('snipCanvas');
+  return cropRect(snip.selection, canvas.width, canvas.height);
+}
+
+function snipPointFromEvent(e) {
+  const canvas = el('snipCanvas');
+  return clientToImagePoint(e.clientX, e.clientY, canvas.getBoundingClientRect(), canvas.width, canvas.height);
+}
+
+function endSnip() {
+  snip.epoch += 1;
+  snip.scanSeq += 1;
+  if (snip.image) snip.image.removeAttribute('src');
+  snip.image = null;
+  snip.start = null;
+  snip.selection = null;
+  snip.pointerId = null;
+  const canvas = el('snipCanvas');
+  // Resizing a canvas discards its pixels, so the screenshot does not stay in the popup.
+  canvas.width = 0;
+  canvas.height = 0;
+  document.documentElement.classList.remove('is-snipping');
+  el('snipPanel').classList.add('hidden');
+  el('snipError').classList.add('hidden');
+  el('snipHint').classList.remove('hidden');
+  el('scanChoice').classList.remove('hidden');
+  el('snipScanBtn').disabled = true;
+  el('snipScanBtn').textContent = 'Scan Selection';
+}
+
+async function startSnip() {
+  const btn = el('snipQrBtn');
+  const label = btn.querySelector('span');
+  const prevText = label?.textContent || 'Select QR Area';
+  hideSheetMessages();
+  endSnip();
+  const epoch = snip.epoch;
+  btn.disabled = true;
+  if (label) label.textContent = 'Capturing tab...';
+  try {
+    const png = await captureActiveTabPng();
+    const img = await loadSnipImage(png);
+    // Locking, switching tabs or closing the sheet during the capture drops the screenshot.
+    if (epoch !== snip.epoch || state.locked) {
+      img.removeAttribute('src');
+      return;
+    }
+    snip.image = img;
+    const canvas = el('snipCanvas');
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    document.documentElement.classList.add('is-snipping');
+    el('scanChoice').classList.add('hidden');
+    el('snipPanel').classList.remove('hidden');
+    drawSnip();
+  } catch (err) {
+    if (epoch === snip.epoch) showSheetError(err?.message || 'Could not capture the tab.');
+  } finally {
+    btn.disabled = false;
+    if (label) label.textContent = prevText;
+  }
+}
+
+async function scanSnipSelection() {
+  const crop = snipCrop();
+  if (!snip.image || !crop) {
+    showSheetError('Drag a box around the QR code first.');
+    return;
+  }
+  const epoch = snip.epoch;
+  const seq = ++snip.scanSeq;
+  // Decode only the selected area, cut from the original screenshot rather than the dimmed preview.
+  const piece = document.createElement('canvas');
+  piece.width = crop.sw;
+  piece.height = crop.sh;
+  piece.getContext('2d').drawImage(snip.image, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, crop.sw, crop.sh);
+  const dataUrl = piece.toDataURL('image/png');
+  piece.width = 0;
+  piece.height = 0;
+
+  const btn = el('snipScanBtn');
+  btn.disabled = true;
+  btn.textContent = 'Scanning...';
+  hideSheetMessages();
+  try {
+    const parsed = await scanSingleTotpFromTabImage(dataUrl, { context: 'selection' });
+    if (epoch !== snip.epoch || seq !== snip.scanSeq || state.locked) return;
+    endSnip();
+    fillFormFromScan(parsed);
+  } catch (err) {
+    if (epoch === snip.epoch && seq === snip.scanSeq) {
+      showSheetError(err?.message || 'Could not scan the selected area.');
+    }
+  } finally {
+    if (epoch === snip.epoch && seq === snip.scanSeq) {
+      btn.textContent = 'Scan Selection';
+      btn.disabled = !snipCrop();
+    }
+  }
+}
+
+function wireSnipCanvas() {
+  const canvas = el('snipCanvas');
+  canvas.addEventListener('pointerdown', (e) => {
+    if (!snip.image || e.button !== 0) return;
+    const point = snipPointFromEvent(e);
+    if (!point) return;
+    e.preventDefault();
+    snip.scanSeq += 1;
+    snip.start = point;
+    snip.selection = null;
+    snip.pointerId = e.pointerId;
+    canvas.setPointerCapture?.(e.pointerId);
+    // Messages stay until the scan starts: hiding one now would move the canvas under the pointer.
+    el('snipScanBtn').disabled = true;
+    el('snipScanBtn').textContent = 'Scan Selection';
+    drawSnip();
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!snip.start || e.pointerId !== snip.pointerId) return;
+    const point = snipPointFromEvent(e);
+    if (!point) return;
+    snip.selection = normalizeSelection(snip.start, point);
+    drawSnip();
+  });
+  const finishDrag = (e) => {
+    if (!snip.start || e.pointerId !== snip.pointerId) return;
+    if (e.type === 'pointerup') {
+      const point = snipPointFromEvent(e);
+      if (point) snip.selection = normalizeSelection(snip.start, point);
+    } else {
+      // The browser took the pointer away (for example a touch turned into a scroll): drop the box.
+      snip.selection = null;
+    }
+    snip.start = null;
+    snip.pointerId = null;
+    if (canvas.hasPointerCapture?.(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+    // A click or a tiny drag is not a selection.
+    if (!snipCrop()) snip.selection = null;
+    drawSnip();
+    el('snipScanBtn').disabled = !snipCrop();
+    // Like a snipping tool, releasing the mouse scans the box right away.
+    if (snip.selection) scanSnipSelection();
+  };
+  canvas.addEventListener('pointerup', finishDrag);
+  canvas.addEventListener('pointercancel', finishDrag);
+}
+
 function switchAddTab(tab) {
+  endSnip();
   const isScan = tab === 'scan';
   el('tabManualAdd').classList.toggle('active', !isScan);
   el('tabManualAdd').setAttribute('aria-selected', String(!isScan));
@@ -1103,6 +1389,10 @@ async function openOptionPanel(key) {
     el('clipboardClearSelect').value = String(state.settings.clipboardClearSeconds ?? 30);
     el('newMasterPw').value = '';
     el('newMasterPwConfirm').value = '';
+    renderPinSettings();
+    sendMsg({ type: 'VAULT_STATUS' })
+      .then((status) => { if (status?.pin && state.activeOptionPanel === 'security') { state.pin = status.pin; renderPinSettings(); } })
+      .catch(() => {});
   } else if (key === 'clock') {
     updateClockPreview();
     state.clockTimerId = setInterval(updateClockPreview, 500);
@@ -1162,6 +1452,12 @@ function wireEvents() {
   document.addEventListener('keydown', (e) => {
     if (modalCtrl.handleTabKey(e)) return;
     if (e.key === 'Escape') {
+      if (isSnipping()) {
+        e.preventDefault();
+        endSnip();
+        el('snipQrBtn').focus();
+        return;
+      }
       if (document.querySelector('#accountList .account-card.menu-open')) {
         e.preventDefault();
         closeAllCardMenus({ restoreFocus: true });
@@ -1302,6 +1598,8 @@ function wireEvents() {
         err.textContent = res?.error || 'Incorrect master password.';
         err.classList.remove('hidden'); triggerShake(el('lockForm')); pwInput.focus(); return;
       }
+      // The master password re-arms a PIN that Chrome restarting or wrong guesses had turned off.
+      if (state.pin?.set) state.pin = { ...state.pin, ready: true, attemptsLeft: 5 };
       state.locked = false; state.accounts = res.accounts || [];
       state.currentCodes.clear();
       await refreshActiveTabHost(); showView('main'); renderAccountList(); startTotpTicker();
@@ -1314,12 +1612,95 @@ function wireEvents() {
     }
   });
 
+  el('pinLockForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const pinInput = el('unlockPin');
+    const pin = pinInput.value;
+    pinInput.value = '';
+    const err = el('pinUnlockError');
+    const btn = el('pinUnlockSubmitBtn');
+    err.classList.add('hidden'); btn.disabled = true;
+    el('loadingSkeleton').classList.remove('hidden');
+    try {
+      const res = await sendMsg({ type: 'VAULT_PIN_UNLOCK', pin });
+      if (!res?.ok) {
+        if (res?.pinUnavailable) {
+          state.pin = { ...state.pin, ready: false, attemptsLeft: 0 };
+          showLockView();
+          el('unlockError').textContent = res.error || 'Unlock with your master password.';
+          el('unlockError').classList.remove('hidden');
+          return;
+        }
+        state.pin = { ...state.pin, attemptsLeft: res?.pinAttemptsLeft ?? state.pin.attemptsLeft };
+        err.textContent = res?.error || 'Wrong PIN.';
+        err.classList.remove('hidden'); triggerShake(el('pinLockForm')); pinInput.focus(); return;
+      }
+      state.locked = false; state.accounts = res.accounts || [];
+      state.currentCodes.clear();
+      await refreshActiveTabHost(); showView('main'); renderAccountList(); startTotpTicker();
+    } catch (e2) {
+      err.textContent = e2?.message || 'Unlock failed.';
+      err.classList.remove('hidden');
+    } finally {
+      el('loadingSkeleton').classList.add('hidden');
+      btn.disabled = false;
+    }
+  });
+  el('useMasterPasswordBtn').addEventListener('click', () => showLockView({ preferPassword: true }));
+  el('usePinBtn').addEventListener('click', () => showLockView());
+
+  el('pinSetupForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const err = el('pinSetupError');
+    err.classList.add('hidden');
+    const pin = el('newPin').value;
+    const confirmPin = el('newPinConfirm').value;
+    const showErr = (msg) => { err.textContent = msg; err.classList.remove('hidden'); };
+    if (pin !== confirmPin) { showErr('The PINs do not match.'); return; }
+    const invalid = pinError(pin);
+    if (invalid) { showErr(invalid); return; }
+    try {
+      const { verified, result } = await runWithMasterPassword(
+        { reason: 'Verify your master password to turn on PIN unlock.', fresh: true },
+        async (pw) => sendMsg({ type: 'VAULT_SET_PIN', pin, password: pw })
+      );
+      if (!verified) return;
+      if (!result?.ok) {
+        if (result?.locked) { lockLocally(); return; }
+        showErr(result?.error || 'Could not save the PIN.'); return;
+      }
+      state.pin = result.pin || { set: true, ready: true, attemptsLeft: 5 };
+      renderPinSettings();
+      el('pinSetupDetails').open = false;
+      showToast('PIN saved. Keep your master password safe: you still need it.');
+    } catch (e2) {
+      showErr(e2?.message || 'Could not save the PIN.');
+    } finally {
+      el('newPin').value = '';
+      el('newPinConfirm').value = '';
+    }
+  });
+
+  el('removePinBtn').addEventListener('click', async () => {
+    try {
+      if (!(await askConfirm({ title: 'Remove PIN?', message: 'You will unlock with your master password only.', okLabel: 'Remove PIN' }))) return;
+      const res = await sendMsg({ type: 'VAULT_REMOVE_PIN' });
+      if (!res?.ok) { showToast(res?.error || 'Could not remove the PIN'); return; }
+      state.pin = res.pin || { set: false, ready: false, attemptsLeft: 0 };
+      renderPinSettings();
+      showToast('PIN removed');
+    } catch (e2) {
+      showToast(e2?.message || 'Could not remove the PIN');
+    }
+  });
+
   el('forgotResetBtn').addEventListener('click', async () => {
     try {
       if (!(await askConfirm({ title: 'Reset Entire Vault?', message: 'This permanently erases all saved accounts and your master password.', okLabel: 'Erase Vault', typed: 'RESET' }))) return;
       const res = await sendMsg({ type: 'VAULT_RESET', confirm: true, confirmText: 'RESET' });
       if (!res?.ok) { showToast(res?.error || 'Reset failed'); return; }
       state.initialized = false; state.locked = true; state.accounts = [];
+      state.pin = { set: false, ready: false, attemptsLeft: 0 };
       state.currentCodes.clear();
       showView('setup'); showToast('Vault reset');
     } catch (e2) {
@@ -1336,60 +1717,37 @@ function wireEvents() {
   el('tabScanQr').addEventListener('click', () => switchAddTab('scan'));
 
   el('scanTabQrBtn').addEventListener('click', async () => {
-    const errEl = el('sheetError');
-    const stEl = el('sheetStatus');
     const btn = el('scanTabQrBtn');
-    const prevText = btn.querySelector('span')?.textContent || 'Scan QR from Current Tab';
-    errEl.classList.add('hidden');
-    stEl.classList.add('hidden');
+    const label = btn.querySelector('span');
+    const prevText = label?.textContent || 'Scan Whole Tab';
+    hideSheetMessages();
+    // Closing the sheet, switching tabs or locking during the scan changes the epoch: drop the result
+    // so a late secret never lands in a form opened since (for example Edit on another account).
+    const epoch = snip.epoch;
     btn.disabled = true;
-    if (btn.querySelector('span')) btn.querySelector('span').textContent = 'Scanning tab...';
-
+    if (label) label.textContent = 'Scanning tab...';
     try {
-      const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
-      const activeTab = tabs?.[0];
-      const tabUrl = activeTab?.url || '';
-      if (
-        /^(chrome|chrome-extension|edge|about|devtools):/i.test(tabUrl) ||
-        tabUrl.startsWith('https://chromewebstore.google.com/') ||
-        tabUrl.startsWith('https://chrome.google.com/webstore')
-      ) {
-        throw new Error('Browser system pages cannot be captured. Open a webpage with a 2FA QR code first.');
-      }
-
-      let png;
-      try {
-        png = typeof activeTab?.windowId === 'number'
-          ? await chrome.tabs.captureVisibleTab(activeTab.windowId, { format: 'png' })
-          : await chrome.tabs.captureVisibleTab({ format: 'png' });
-      } catch (capErr) {
-        const msg = capErr?.message || '';
-        if (/activeTab|permission/i.test(msg)) {
-          throw new Error('Tab capture permission unavailable. Click the extension icon while viewing the webpage with the QR code.');
-        }
-        throw new Error(msg ? `Unable to capture tab: ${msg}` : 'Cannot capture this page.');
-      }
-
+      const png = await captureActiveTabPng();
       const parsed = await scanSingleTotpFromTabImage(png);
-      switchAddTab('manual');
-      el('accIssuer').value = parsed.issuer;
-      el('accName').value = parsed.name;
-      el('accSecret').value = parsed.secret;
-      resetPasswordToggle(el('accSecret'), 'secret');
-      el('accAlgorithm').value = parsed.algorithm;
-      el('accDigits').value = String(parsed.digits);
-      el('accPeriod').value = String(parsed.period);
-      stEl.textContent = 'QR code found — review details and click Save Account.';
-      stEl.classList.remove('hidden');
-      el('saveAccountBtn').focus();
+      if (epoch !== snip.epoch || state.locked) return;
+      fillFormFromScan(parsed);
     } catch (err) {
-      errEl.textContent = err?.message || 'Could not scan QR code from tab.';
-      errEl.classList.remove('hidden');
+      if (epoch !== snip.epoch || state.locked) return;
+      showSheetError(err?.message || 'Could not scan QR code from tab.');
     } finally {
       btn.disabled = false;
-      if (btn.querySelector('span')) btn.querySelector('span').textContent = prevText;
+      if (label) label.textContent = prevText;
     }
   });
+
+  el('snipQrBtn').addEventListener('click', () => startSnip());
+  el('snipScanBtn').addEventListener('click', () => scanSnipSelection());
+  el('snipCancelBtn').addEventListener('click', () => {
+    endSnip();
+    hideSheetMessages();
+    el('snipQrBtn').focus();
+  });
+  wireSnipCanvas();
 
   el('toggleSecretVisBtn').addEventListener('click', async (e) => {
     e.preventDefault();
@@ -1668,6 +2026,7 @@ function wireEvents() {
     if (!verified) return;
     if (!result?.ok) { showToast(result?.error || 'Reset failed'); return; }
     state.initialized = false; state.locked = true; state.accounts = [];
+    state.pin = { set: false, ready: false, attemptsLeft: 0 };
     state.currentCodes.clear();
     state.settings = { ...DEFAULT_SETTINGS };
     applyTheme(state.settings.theme); applyScale(state.settings.uiScale); applyLanguage(state.settings.language);
@@ -1689,6 +2048,7 @@ async function init() {
   }
   state.initialized = Boolean(status.initialized);
   state.locked = Boolean(status.locked);
+  state.pin = { set: false, ready: false, attemptsLeft: 0, ...(status.pin || {}) };
   state.settings = { ...DEFAULT_SETTINGS, ...(status.settings || {}) };
   applyTheme(state.settings.theme);
   applyScale(state.settings.uiScale);
@@ -1702,7 +2062,7 @@ async function init() {
   }
 
   if (!state.initialized) { showView('setup'); setTimeout(() => el('setupPassword').focus(), 20); return; }
-  if (state.locked) { showView('lock'); setTimeout(() => el('unlockPassword').focus(), 20); return; }
+  if (state.locked) { showLockView(); return; }
 
   el('loadingSkeleton').classList.remove('hidden');
   const accRes = await sendMsg({ type: 'VAULT_GET_ACCOUNTS' });

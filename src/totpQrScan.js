@@ -1,5 +1,5 @@
 /**
- * Single-TOTP QR parser for popup "Scan QR from Current Tab".
+ * Single-TOTP QR parser for the popup's "Select QR Area" and "Scan Whole Tab".
  * Strictly accepts ONE otpauth://totp/... URI and blocks Google Authenticator
  * migration payloads, batch/file imports, and HOTP entries (those stay isolated
  * inside top-level backup.html).
@@ -8,7 +8,7 @@
 import { normalizeIssuerAndName } from './accountUtils.js';
 import { isValidBase32, normalizeBase32 } from './base32.js';
 import { decodeQrFromSource } from './qrCore.js';
-import { normalizeAlgorithm } from './totp.js';
+import { normalizeAlgorithm, parsePeriodSeconds } from './totp.js';
 
 const MAX_SINGLE_TOTP_URI_LEN = 2048;
 
@@ -96,9 +96,9 @@ export function parseSingleTotpQrUri(rawText) {
   if (digitsRaw !== 6 && digitsRaw !== 8) {
     throw new Error(`Unsupported digit count (${queryParams.get('digits')}); expected 6 or 8.`);
   }
-  const periodRaw = queryParams.has('period') ? Number(queryParams.get('period')) : 30;
-  if (!Number.isFinite(periodRaw) || periodRaw < 5 || periodRaw > 300) {
-    throw new Error('Unsupported TOTP period; expected 5–300 seconds.');
+  const period = queryParams.has('period') ? parsePeriodSeconds(queryParams.get('period')) : 30;
+  if (period === null) {
+    throw new Error('Unsupported TOTP period; expected a whole number from 5 to 300 seconds.');
   }
 
   return {
@@ -107,18 +107,20 @@ export function parseSingleTotpQrUri(rawText) {
     secret,
     algorithm,
     digits: digitsRaw,
-    period: Math.round(periodRaw),
+    period,
   };
 }
 
 /**
- * Decode a single TOTP QR code from a captured active tab PNG data URL.
+ * Decode a single TOTP QR code from a captured active tab PNG data URL,
+ * or from an area of it that the user selected.
  * @param {string} dataUrl
+ * @param {{ context?: 'tab' | 'selection' }} [options]
  */
-export async function scanSingleTotpFromTabImage(dataUrl) {
+export async function scanSingleTotpFromTabImage(dataUrl, { context = 'tab' } = {}) {
   if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) {
     throw new Error('Tab capture returned an invalid image.');
   }
-  const rawQr = await decodeQrFromSource(dataUrl, { context: 'tab' });
+  const rawQr = await decodeQrFromSource(dataUrl, { context: context === 'selection' ? 'selection' : 'tab' });
   return parseSingleTotpQrUri(rawQr);
 }

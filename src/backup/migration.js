@@ -16,7 +16,7 @@ import {
 } from '../accountUtils.js';
 import { encodeBase32, isValidBase32, normalizeBase32 } from '../base32.js';
 import { base64ToBytes, bytesToBase64, zeroBytes } from '../crypto.js';
-import { normalizeAlgorithm } from '../totp.js';
+import { normalizeAlgorithm, parsePeriodSeconds } from '../totp.js';
 import { assertBackupPage } from './guard.js';
 
 export const MAX_MIGRATION_URI_LENGTH = 32_768;
@@ -416,19 +416,6 @@ export function parseMigrationUri(uri) {
   } finally {
     zeroBytes(protoBytes);
   }
-}
-
-/**
- * Read a period as whole seconds from 5 to 300, the range the vault accepts.
- * Fractions (30.4) and other spellings (0x1E, 3e1) are refused instead of rounded.
- * @param {string} raw
- * @returns {number | null} null when the period is not allowed.
- */
-function parsePeriodSeconds(raw) {
-  const text = String(raw).trim();
-  if (!/^\d{1,3}$/.test(text)) return null;
-  const seconds = Number(text);
-  return seconds >= 5 && seconds <= 300 ? seconds : null;
 }
 
 export function parseOtpAuthUri(uri) {

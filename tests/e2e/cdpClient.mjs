@@ -217,6 +217,36 @@ export class CdpSession {
     );
   }
 
+  /**
+   * Press the left mouse button at one point of an element, move in steps and release at another,
+   * as a person dragging would. Points are fractions of the element's box, e.g. { x: 0.5, y: 0.5 }.
+   */
+  async drag(selector, from, to, steps = 8) {
+    await this.waitForVisible(selector);
+    await this.send('Page.bringToFront');
+    const r = await this.evaluate(`(() => {
+      const b = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+      return { left: b.left, top: b.top, width: b.width, height: b.height };
+    })()`);
+    const at = (p) => ({ x: r.left + p.x * r.width, y: r.top + p.y * r.height });
+    const a = at(from);
+    const b = at(to);
+    await this.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: a.x, y: a.y });
+    await this.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: a.x, y: a.y, button: 'left', buttons: 1, clickCount: 1 });
+    for (let i = 1; i <= steps; i += 1) {
+      const t = i / steps;
+      await this.send('Input.dispatchMouseEvent', {
+        type: 'mouseMoved', x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, button: 'left', buttons: 1,
+      });
+    }
+    await this.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: b.x, y: b.y, button: 'left', buttons: 0, clickCount: 1 });
+  }
+
+  async pressKey(key, code = key, keyCode = 0) {
+    await this.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: keyCode });
+    await this.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode });
+  }
+
   async isVisible(selector) {
     return this.evaluate(
       `(() => { const n = document.querySelector(${JSON.stringify(selector)}); if (!n) return false; const s = getComputedStyle(n); return s.display !== 'none' && s.visibility !== 'hidden' && n.getBoundingClientRect().width > 0; })()`

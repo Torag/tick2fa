@@ -4,6 +4,12 @@ All notable changes to Tick2FA (`tick2fa`) are documented in this file.
 
 ## [1.0.1] — 2026-12-22
 
+### Added
+
+- **Select QR Area:** in Add Account → Scan QR, drag a box around the QR code on a screenshot of the visible tab, like a snipping tool. Only the boxed area is decoded, so pages with several QR codes work. Releasing the mouse scans it; if nothing is found the screenshot stays so the box can be redrawn. The screenshot exists only inside the popup and is wiped on success, Cancel, Esc, tab switch, closing the sheet or lock. **Scan Whole Tab** still scans everything visible. No new permissions.
+- **PIN unlock (optional, off by default):** in Settings → Security, set a 5 to 8 digit PIN for quick daily unlocking. Setting it needs the master password, and easy PINs (`12345`, `11111`, `12121`) are refused. The PIN works only after the master password has unlocked the vault once since Chrome started, and stops after 5 wrong PINs; the master password then re-arms it. It never replaces the master password: revealing secrets, deleting, exporting, changing the password and other sensitive actions still ask for it. Changing the master password or resetting the vault removes the PIN. Nothing that opens with the PIN alone is written to disk. With a PIN on, locking leaves the vault key in browser memory, encrypted with the PIN, until Chrome closes. A 5-digit PIN has only 100,000 possibilities, so malware that can read Chrome's memory could guess it quickly; the 5-try limit only stops guessing through Tick2FA itself.
+- **Master password advice:** creating a vault and setting a PIN now explain that the master password cannot be recovered and should be kept somewhere safe. The master password still needs 12 characters.
+
 ### Security review
 
 This was an internal review. Tick2FA is still **not independently audited**.
@@ -15,7 +21,7 @@ This was an internal review. Tick2FA is still **not independently audited**.
 - **Accounts:** periods outside 5–300 seconds and digit counts other than 6 or 8 are refused instead of being silently changed. Names and issuers are shown in full and cut only on whole characters, more invisible characters are removed, and names mixing Latin with Cyrillic or Greek letters are labelled.
 - **QR images:** image size is read from the file header before decoding, and images over 10,000 px or 40 megapixels, or in an unknown format, are refused.
 - **Backups:** accept the same periods (5–300 s) and 1,000 accounts as the vault. Undo warns before discarding later changes, and its snapshot is deleted on expiry and at browser start.
-- **Import:** text import accepts 1,000 accounts and 2 MB, so full plaintext exports can be imported again. Periods in `otpauth://` links and text files must be whole seconds from 5 to 300; fractions such as `30.4` are refused instead of rounded.
+- **Import:** text import accepts 1,000 accounts and 2 MB, so full plaintext exports can be imported again. Periods in `otpauth://` links, text files and QR codes scanned in the popup must be whole seconds from 5 to 300; fractions such as `30.4` are refused instead of rounded.
 - **Password prompts:** a typed password always stays with the action it was typed for.
 - **Data handling:** invisible characters no longer hide duplicate accounts, and reset restores default settings.
 - **Release:** exact CSP, permission and jsQR hash checks in lint, which now also flags any use of `fetch`, script and frame elements, and dangerous properties reached with brackets (still a backstop, not a guarantee), pinned Node.js version and line endings, and a check of the tag's signature, name, version and branch that fails closed. Publishing still needs `.github/allowed_signers` on `main`.

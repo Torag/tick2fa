@@ -78,89 +78,120 @@ test('Full Chromium E2E: isolation guards, popup core flows, backup.html single 
     await page.waitForVisible('#sheetError');
     assert.match(await page.text('#sheetError'), /Browser system pages cannot be captured/);
 
-    // Select QR Area: a fake screenshot holds two QR stand-ins (red at 100-400, blue at 800-1100 of 1200x700).
-    // A stand-in decoder reports whichever square fills the pixels it gets, so only the boxed square may be found.
+    // Select QR Area, at the size the real popup widens to (about 760x600 on screen), with real QR codes
+    // decoded by the bundled jsQR. The fake 1920x950 screenshot holds two synthetic QR codes:
+    // "left" at 200-422 x 250-472 and "right" at 1300-1546 x 300-546 (6 px per module).
+    const snipQr = JSON.parse(fs.readFileSync(path.resolve('tests/fixtures/snip-qr.json'), 'utf8')).codes;
+    const SHOT_W = 1920;
+    const SHOT_H = 950;
+    const imagePoint = (x, y) => ({ x: x / SHOT_W, y: y / SHOT_H });
     const snipWidth = () => page.evaluate("document.querySelector('#snipCanvas').width");
     const isSnipping = () => page.evaluate("document.documentElement.classList.contains('is-snipping')");
-    const imagePoint = (x, y) => ({ x: x / 1200, y: y / 700 });
+    const fieldValue = (id) => page.evaluate(`document.querySelector('#${id}').value`);
+    const setScale = (scale) => page.evaluate(`(() => { document.documentElement.dataset.scale = '${scale}'; })()`);
+    const prevScale = await page.evaluate("document.documentElement.dataset.scale || '100'");
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 760, height: 600, deviceScaleFactor: 1, mobile: false });
     await page.evaluate(`(() => {
+      const codes = ${JSON.stringify(snipQr)};
       const shot = document.createElement('canvas');
-      shot.width = 1200;
-      shot.height = 700;
+      shot.width = ${SHOT_W};
+      shot.height = ${SHOT_H};
       const g = shot.getContext('2d');
-      g.fillStyle = '#ffffff'; g.fillRect(0, 0, 1200, 700);
-      g.fillStyle = '#ff0000'; g.fillRect(100, 200, 300, 300);
-      g.fillStyle = '#0000ff'; g.fillRect(800, 200, 300, 300);
+      g.fillStyle = '#ffffff';
+      g.fillRect(0, 0, shot.width, shot.height);
+      g.fillStyle = '#000000';
+      const draw = (rows, left, top, size) => rows.forEach((row, y) => {
+        for (let x = 0; x < row.length; x += 1) if (row[x] === '1') g.fillRect(left + x * size, top + y * size, size, size);
+      });
+      draw(codes.left.rows, 200, 250, 6);
+      draw(codes.right.rows, 1300, 300, 6);
       const shotUrl = shot.toDataURL('image/png');
-      window.__snipReal = { query: chrome.tabs.query, capture: chrome.tabs.captureVisibleTab, jsQR: window.jsQR };
+      window.__snipReal = { query: chrome.tabs.query, capture: chrome.tabs.captureVisibleTab };
       chrome.tabs.query = async () => [{ url: 'https://example.com/enable-2fa', windowId: 1 }];
       chrome.tabs.captureVisibleTab = async () => shotUrl;
-      window.jsQR = (data) => {
-        let red = 0;
-        let blue = 0;
-        for (let i = 0; i < data.length; i += 4) {
-          if (data[i] > 200 && data[i + 1] < 60 && data[i + 2] < 60) red += 1;
-          else if (data[i + 2] > 200 && data[i] < 60 && data[i + 1] < 60) blue += 1;
-        }
-        if (red > 1000 && blue === 0) return { data: 'otpauth://totp/Red:alice%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=Red' };
-        if (blue > 1000 && red === 0) return { data: 'otpauth://totp/Blue:bob%40example.com?secret=GEZDGNBVGY3TQOJQ&issuer=Blue&period=60' };
-        return null;
-      };
+    })()`);
+    const startSnip = async () => {
+      await page.click('#tabScanQr');
+      await page.click('#snipQrBtn');
+      await page.waitForVisible('#snipCanvas');
+    };
+    // Fully inside the scrolling sheet body and the viewport, without the user having to scroll.
+    const onScreen = (selector) => page.evaluate(`(() => {
+      const n = document.querySelector('${selector}');
+      const b = n.closest('.sheet-body').getBoundingClientRect();
+      const r = n.getBoundingClientRect();
+      const visible = r.height > 0 && r.top >= b.top - 1 && r.bottom <= b.bottom + 1 && r.bottom <= innerHeight + 1;
+      return { visible, rect: [Math.round(r.top), Math.round(r.bottom)], sheet: [Math.round(b.top), Math.round(b.bottom)], viewport: innerHeight };
     })()`);
 
-    await page.click('#snipQrBtn');
-    await page.waitForVisible('#snipCanvas');
-    assert.equal(await isSnipping(), true, 'the popup widens while selecting');
-    assert.deepEqual(await page.evaluate("[document.querySelector('#snipCanvas').width, document.querySelector('#snipCanvas').height]"), [1200, 700]);
-    assert.equal(await page.isVisible('#scanTabQrBtn'), false);
-    assert.equal(await page.evaluate("document.querySelector('#snipScanBtn').disabled"), true, 'nothing to scan before a box is drawn');
-    // Box only the blue square; releasing the mouse scans it, like a snipping tool.
-    await page.drag('#snipCanvas', imagePoint(770, 170), imagePoint(1130, 530));
-    await page.waitForVisible('#accountForm');
-    assert.equal(await page.evaluate("document.querySelector('#accIssuer').value"), 'Blue');
-    assert.equal(await page.evaluate("document.querySelector('#accName').value"), 'bob@example.com');
-    assert.equal(await page.evaluate("document.querySelector('#accSecret').value"), 'GEZDGNBVGY3TQOJQ');
-    assert.equal(await page.evaluate("document.querySelector('#accPeriod').value"), '60');
+    // At every UI scale an empty box finds nothing, the message is fully on screen, and the screenshot stays.
+    for (const scale of ['100', '85', '115', '125']) {
+      await setScale(scale);
+      await startSnip();
+      assert.equal(await isSnipping(), true, 'the popup widens while selecting');
+      assert.deepEqual(await page.evaluate("[document.querySelector('#snipCanvas').width, document.querySelector('#snipCanvas').height]"), [SHOT_W, SHOT_H]);
+      assert.equal(await page.isVisible('#scanTabQrBtn'), false);
+      assert.equal(await page.evaluate("document.querySelector('#snipScanBtn').disabled"), true, 'nothing to scan before a box is drawn');
+      for (const selector of ['#snipCanvas', '#snipCancelBtn', '#snipScanBtn']) {
+        const placement = await onScreen(selector);
+        assert.ok(placement.visible, `at ${scale}% ${selector} must be fully visible: ${JSON.stringify(placement)}`);
+      }
+      await page.drag('#snipCanvas', imagePoint(600, 150), imagePoint(1100, 700));
+      await page.waitForVisible('#snipError', 15_000);
+      assert.match(await page.text('#snipError'), /No QR code found in the selected area/);
+      assert.equal(await page.isVisible('#snipHint'), false, 'the message takes the place of the hint');
+      for (const selector of ['#snipError', '#snipCanvas', '#snipCancelBtn', '#snipScanBtn']) {
+        const placement = await onScreen(selector);
+        assert.ok(placement.visible, `at ${scale}% after a failed scan ${selector} must be fully visible: ${JSON.stringify(placement)}`);
+      }
+      if (process.env.E2E_SNIP_SHOTS) await page.screenshot(path.join(process.env.E2E_SNIP_SHOTS, `snip-error-${scale}.png`));
+      assert.equal(await snipWidth(), SHOT_W, 'a failed scan keeps the screenshot so the box can be redrawn');
+      await page.pressKey('Escape', 'Escape', 27);
+      await page.waitForVisible('#snipQrBtn');
+      assert.equal(await snipWidth(), 0, 'Esc wipes the screenshot');
+      assert.equal(await page.isVisible('#snipError'), false, 'Esc clears the message');
+      assert.equal(await page.isVisible('#accountModal'), true, 'Esc cancels the selection, not the sheet');
+    }
+
+    // Boxing one of two real QR codes decodes only that one: the right code at 100%, the left code at 125%.
+    await setScale('100');
+    await startSnip();
+    await page.drag('#snipCanvas', imagePoint(1270, 270), imagePoint(1576, 576));
+    await page.waitForVisible('#accountForm', 15_000);
+    assert.equal(await fieldValue('accIssuer'), 'Other');
+    assert.equal(await fieldValue('accName'), 'dave@example.com');
+    assert.equal(await fieldValue('accSecret'), 'JBSWY3DPEHPK3PXP');
+    assert.equal(await fieldValue('accPeriod'), '60');
     assert.equal(await snipWidth(), 0, 'the screenshot is wiped after a successful scan');
     assert.equal(await isSnipping(), false);
+    await setScale('125');
+    await startSnip();
+    await page.drag('#snipCanvas', imagePoint(170, 220), imagePoint(452, 502));
+    await page.waitForVisible('#accountForm', 15_000);
+    assert.equal(await fieldValue('accIssuer'), 'Snip');
+    assert.equal(await fieldValue('accName'), 'carol@example.com');
+    assert.equal(await fieldValue('accSecret'), 'GEZDGNBVGY3TQOJQ');
+    assert.equal(await fieldValue('accPeriod'), '30');
+    await setScale(prevScale);
 
-    // At 125% UI scale: an empty box finds nothing and keeps the screenshot, then boxing the red square works.
-    await page.click('#tabScanQr');
-    await page.evaluate("(() => { const d = document.documentElement.dataset; d.snipPrevScale = d.scale || ''; d.scale = '125'; })()");
-    await page.click('#snipQrBtn');
-    await page.waitForVisible('#snipCanvas');
-    await page.drag('#snipCanvas', imagePoint(450, 100), imagePoint(750, 600));
-    await page.waitForVisible('#sheetError');
-    assert.match(await page.text('#sheetError'), /No QR code found in the selected area/);
-    assert.equal(await snipWidth(), 1200, 'a failed scan keeps the screenshot so the box can be redrawn');
-    await page.drag('#snipCanvas', imagePoint(70, 170), imagePoint(430, 530));
-    await page.waitForVisible('#accountForm');
-    assert.equal(await page.evaluate("document.querySelector('#accIssuer').value"), 'Red');
-    assert.equal(await page.evaluate("document.querySelector('#accSecret').value"), 'JBSWY3DPEHPK3PXP');
-    assert.equal(await page.evaluate("document.querySelector('#accPeriod').value"), '30');
-    await page.evaluate("(() => { const d = document.documentElement.dataset; d.scale = d.snipPrevScale; delete d.snipPrevScale; })()");
-
-    // Esc and Cancel end the selection but keep the sheet open; closing the sheet also wipes the screenshot.
-    await page.click('#tabScanQr');
-    await page.click('#snipQrBtn');
-    await page.waitForVisible('#snipCanvas');
-    await page.pressKey('Escape', 'Escape', 27);
-    await page.waitForVisible('#snipQrBtn');
-    assert.equal(await snipWidth(), 0, 'Esc wipes the screenshot');
-    assert.equal(await isSnipping(), false);
-    assert.equal(await page.isVisible('#accountModal'), true, 'Esc cancels the selection, not the sheet');
-    await page.click('#snipQrBtn');
-    await page.waitForVisible('#snipCanvas');
+    // Cancel, switching to the Manual tab and closing the sheet also wipe the screenshot.
+    await startSnip();
     await page.click('#snipCancelBtn');
     await page.waitForVisible('#snipQrBtn');
     assert.equal(await snipWidth(), 0, 'Cancel wipes the screenshot');
     await page.click('#snipQrBtn');
     await page.waitForVisible('#snipCanvas');
+    await page.click('#tabManualAdd');
+    await page.waitForVisible('#accountForm');
+    assert.equal(await snipWidth(), 0, 'switching to Manual wipes the screenshot');
+    assert.equal(await isSnipping(), false);
+    await startSnip();
     await page.click('#accountModal .icon-btn[data-close-modal="accountModal"]');
     await page.waitFor("document.querySelector('#accountModal').classList.contains('hidden')");
     assert.equal(await snipWidth(), 0, 'closing the sheet wipes the screenshot');
     assert.equal(await isSnipping(), false);
-    await page.evaluate('(() => { const r = window.__snipReal; chrome.tabs.query = r.query; chrome.tabs.captureVisibleTab = r.capture; window.jsQR = r.jsQR; delete window.__snipReal; })()');
+    await page.evaluate('(() => { const r = window.__snipReal; chrome.tabs.query = r.query; chrome.tabs.captureVisibleTab = r.capture; delete window.__snipReal; })()');
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 360, height: 560, deviceScaleFactor: 1, mobile: false });
     await page.click('#emptyAddBtn');
     await page.waitForVisible('#accountForm');
 

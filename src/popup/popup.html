@@ -273,7 +273,8 @@
             </div>
 
             <div id="snipPanel" class="snip-panel hidden">
-              <p id="snipHint" class="muted">Drag a box around the QR code, then click Scan Selection. Esc cancels.</p>
+              <p id="snipHint" class="muted">Drag a box around the QR code. It scans when you let go. Esc cancels.</p>
+              <p id="snipError" class="inline-alert inline-alert-danger hidden" role="alert"></p>
               <canvas id="snipCanvas" class="snip-canvas" role="img" aria-label="Screenshot of the visible tab. Drag to select the QR code." aria-describedby="snipHint"></canvas>
               <div class="snip-actions">
                 <button type="button" id="snipCancelBtn" class="btn btn-secondary">Cancel</button>

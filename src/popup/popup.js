@@ -959,15 +959,25 @@ function resetAccountForm() {
 /* ---------------- Scan QR: a selected area or the whole visible tab ---------------- */
 
 // The tab screenshot lives here only while the user selects an area. endSnip() wipes it.
-// epoch changes on every wipe so a capture that finishes later is dropped; scanSeq drops stale scans.
+// epoch changes on every wipe (sheet closed, tab switched, lock), so a capture or scan that finishes
+// later is dropped; scanSeq drops a selection scan replaced by a newer box.
 const snip = { image: null, start: null, selection: null, pointerId: null, epoch: 0, scanSeq: 0 };
 
 function hideSheetMessages() {
   el('sheetError').classList.add('hidden');
   el('sheetStatus').classList.add('hidden');
+  el('snipError').classList.add('hidden');
+  el('snipHint').classList.remove('hidden');
 }
 
 function showSheetError(message) {
+  // While selecting, the message replaces the hint above the screenshot, where it always fits on screen.
+  if (isSnipping()) {
+    el('snipError').textContent = message;
+    el('snipError').classList.remove('hidden');
+    el('snipHint').classList.add('hidden');
+    return;
+  }
   el('sheetError').textContent = message;
   el('sheetError').classList.remove('hidden');
 }
@@ -1062,6 +1072,8 @@ function endSnip() {
   canvas.height = 0;
   document.documentElement.classList.remove('is-snipping');
   el('snipPanel').classList.add('hidden');
+  el('snipError').classList.add('hidden');
+  el('snipHint').classList.remove('hidden');
   el('scanChoice').classList.remove('hidden');
   el('snipScanBtn').disabled = true;
   el('snipScanBtn').textContent = 'Scan Selection';
@@ -1164,8 +1176,13 @@ function wireSnipCanvas() {
   });
   const finishDrag = (e) => {
     if (!snip.start || e.pointerId !== snip.pointerId) return;
-    const point = e.type === 'pointerup' ? snipPointFromEvent(e) : null;
-    if (point) snip.selection = normalizeSelection(snip.start, point);
+    if (e.type === 'pointerup') {
+      const point = snipPointFromEvent(e);
+      if (point) snip.selection = normalizeSelection(snip.start, point);
+    } else {
+      // The browser took the pointer away (for example a touch turned into a scroll): drop the box.
+      snip.selection = null;
+    }
     snip.start = null;
     snip.pointerId = null;
     if (canvas.hasPointerCapture?.(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
@@ -1574,13 +1591,18 @@ function wireEvents() {
     const label = btn.querySelector('span');
     const prevText = label?.textContent || 'Scan Whole Tab';
     hideSheetMessages();
+    // Closing the sheet, switching tabs or locking during the scan changes the epoch: drop the result
+    // so a late secret never lands in a form opened since (for example Edit on another account).
+    const epoch = snip.epoch;
     btn.disabled = true;
     if (label) label.textContent = 'Scanning tab...';
     try {
       const png = await captureActiveTabPng();
       const parsed = await scanSingleTotpFromTabImage(png);
+      if (epoch !== snip.epoch || state.locked) return;
       fillFormFromScan(parsed);
     } catch (err) {
+      if (epoch !== snip.epoch || state.locked) return;
       showSheetError(err?.message || 'Could not scan QR code from tab.');
     } finally {
       btn.disabled = false;

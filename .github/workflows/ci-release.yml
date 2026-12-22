@@ -1,0 +1,129 @@
+name: CI & Signed Reproducible Release
+
+on:
+  push:
+    branches: ["main"]
+    tags: ["v*"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Security Lint, Unit Tests, Audit & Reproducible Build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Secret scan (gitleaks)
+        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup pinned Node.js
+        uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version-file: ".nvmrc"
+          cache: "npm"
+
+      - name: Install lockfile cleanly
+        run: npm ci
+
+      - name: Dependency audit
+        run: npm run audit
+
+      - name: Static security & CSP gate
+        run: npm run lint
+
+      - name: Unit & security tests (RFC 6238, Crypto, Migration, Re-Auth, Isolation)
+        run: npm test
+
+      # Ubuntu 24.04 blocks the user namespaces Chromium's sandbox needs; this keeps the sandbox on.
+      - name: Allow the Chromium sandbox
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
+      - name: Browser tests (installed extension in headless Chromium)
+        run: |
+          CHROME_PATH="$(command -v chromium || command -v chromium-browser || true)"
+          if [ -z "$CHROME_PATH" ] && [ -x /usr/local/share/chromium/chrome-linux/chrome ]; then
+            CHROME_PATH=/usr/local/share/chromium/chrome-linux/chrome
+          fi
+          if [ -z "$CHROME_PATH" ]; then
+            echo "Chromium was not found on the runner." >&2
+            exit 1
+          fi
+          echo "Using $CHROME_PATH: $("$CHROME_PATH" --version)"
+          CHROME_PATH="$CHROME_PATH" npm run test:e2e
+
+      - name: Reproducible build & bit-for-bit check
+        run: |
+          npm run build
+          SHA1=$(sha256sum dist/*.zip | awk '{print $1}')
+          mv dist/tick2fa-*.zip /tmp/build1.zip
+          npm run build
+          SHA2=$(sha256sum dist/*.zip | awk '{print $1}')
+          echo "Build 1 SHA256: $SHA1"
+          echo "Build 2 SHA256: $SHA2"
+          test "$SHA1" = "$SHA2"
+
+  release:
+    name: Publish GitHub Release (Signed Tag Required)
+    needs: verify
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout tagged source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Require a tag signed by an allowed signer
+        run: |
+          set -euo pipefail
+          # checkout can replace an annotated tag with its commit, so fetch the tag object again
+          git fetch --force origin "refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}" "+refs/heads/main:refs/remotes/origin/main"
+          # read signers from main, never from the tag being checked; a missing file fails the release
+          git show origin/main:.github/allowed_signers > "${RUNNER_TEMP}/allowed_signers"
+          git config gpg.ssh.allowedSignersFile "${RUNNER_TEMP}/allowed_signers"
+          git verify-tag "${GITHUB_REF_NAME}"
+          # an old signed tag pushed again under a new name still has a valid signature
+          test "$(git cat-file tag "${GITHUB_REF_NAME}" | sed -n 's/^tag //p' | head -n 1)" = "${GITHUB_REF_NAME}"
+          test "v$(git show "${GITHUB_REF_NAME}^{commit}:manifest.json" | node -p 'JSON.parse(fs.readFileSync(0, "utf8")).version')" = "${GITHUB_REF_NAME}"
+          git merge-base --is-ancestor "${GITHUB_REF_NAME}^{commit}" origin/main
+
+      - name: Setup pinned Node.js
+        uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version-file: ".nvmrc"
+          cache: "npm"
+
+      - name: Reproducible build & SBOM
+        run: |
+          npm ci
+          npm run lint
+          npm run build
+
+      - name: Create GitHub Release with ZIP, Checksums, and CycloneDX SBOM
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          gh release create "$TAG" \
+            dist/tick2fa-*.zip \
+            dist/SHA256SUMS.txt \
+            dist/sbom.cdx.json \
+            --title "Tick2FA $TAG" \
+            --notes "Reproducible release from tag $TAG. Compare your local \`npm ci && npm run build\` output hash against \`SHA256SUMS.txt\`."

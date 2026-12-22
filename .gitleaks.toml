@@ -1,0 +1,16 @@
+title = "Tick2FA gitleaks config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "RFC 6238 Appendix B public test secret, tests only"
+condition = "AND"
+paths = ['''^tests/''']
+regexes = ['''GEZDGNBVGY3TQOJQ(GEZDGNBVGY3TQOJQ)?''']
+
+[[allowlists]]
+description = "Weak-password denylist word"
+condition = "AND"
+paths = ['''^src/backup/wordlist\.js$''', '''^src/passwordPolicy\.js$''']
+regexes = ['''qwertyuiop12''']

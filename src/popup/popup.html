@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tick2FA</title>
+  <script src="../themeInit.js"></script>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div id="app" class="app">
+    <header class="header">
+      <div class="header-brand">
+        <svg class="brand-logo" width="26" height="26" viewBox="0 0 128 128" fill="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="popupBrandBg" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#3B41C5" />
+              <stop offset="52%" stop-color="#2563EB" />
+              <stop offset="100%" stop-color="#0D9488" />
+            </linearGradient>
+          </defs>
+          <rect x="2" y="2" width="124" height="124" rx="28" fill="url(#popupBrandBg)" />
+          <path d="M 78 50 L 78 29 A 21 21 0 0 1 92.8 64.8 Z" fill="#E0F2FE" fill-opacity="0.34" />
+          <line x1="62" y1="66" x2="29" y2="99" stroke="#FFFFFF" stroke-width="11.5" stroke-linecap="round" />
+          <line x1="34" y1="94" x2="43" y2="103" stroke="#FFFFFF" stroke-width="9" stroke-linecap="round" />
+          <line x1="46" y1="82" x2="54" y2="90" stroke="#FFFFFF" stroke-width="9" stroke-linecap="round" />
+          <circle cx="78" cy="50" r="23" stroke="#FFFFFF" stroke-width="10" />
+          <line x1="78" y1="50" x2="78" y2="36" stroke="#FFFFFF" stroke-width="4.5" stroke-linecap="round" />
+          <line x1="78" y1="50" x2="87" y2="59" stroke="#FFFFFF" stroke-width="4.5" stroke-linecap="round" />
+          <circle cx="78" cy="50" r="4.5" fill="#FFFFFF" />
+        </svg>
+        <h1 class="brand-title">Tick2FA</h1>
+      </div>
+
+      <div class="header-actions" id="headerActions">
+        <button type="button" id="maskToggleBtn" class="icon-btn hidden" title="Mask or show codes" aria-label="Mask or show codes">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+            <circle cx="12" cy="12" r="3" />
+            <line id="maskEyeSlash" x1="3" y1="3" x2="21" y2="21" class="hidden" />
+          </svg>
+        </button>
+
+        <button type="button" id="themeToggleBtn" class="icon-btn" title="Switch to dark theme" aria-label="Switch theme">
+          <svg id="themeIconSun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+          </svg>
+          <svg id="themeIconMoon" class="hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+          </svg>
+        </button>
+
+        <button type="button" id="openAddBtn" class="icon-btn icon-btn-accent hidden" title="Add account" aria-label="Add account">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+            <line x1="12" y1="5" x2="12" y2="19" />
+            <line x1="5" y1="12" x2="19" y2="12" />
+          </svg>
+        </button>
+
+        <div class="menu-anchor">
+          <button type="button" id="overflowMenuBtn" class="icon-btn hidden" title="More options" aria-label="More options" aria-haspopup="menu" aria-expanded="false">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <circle cx="12" cy="5" r="1.75" />
+              <circle cx="12" cy="12" r="1.75" />
+              <circle cx="12" cy="19" r="1.75" />
+            </svg>
+          </button>
+
+          <div id="overflowMenu" class="popover-menu hidden" role="menu" aria-label="Quick actions">
+            <button type="button" class="menu-item" role="menuitem" id="menuAddBtn">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              <span>Add account</span>
+            </button>
+            <button type="button" class="menu-item" role="menuitem" id="menuBackupBtn">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              <span>Backup &amp; Restore</span>
+            </button>
+            <button type="button" class="menu-item" role="menuitem" id="settingsBtn">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              <span>Settings</span>
+            </button>
+            <div class="menu-sep" role="separator"></div>
+            <button type="button" class="menu-item menu-item-danger" role="menuitem" id="lockBtn">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+              <span>Lock vault</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- First-time Setup View -->
+    <main id="setupView" class="view auth-view hidden" aria-labelledby="setupHeading">
+      <div class="auth-hero">
+        <div class="auth-emblem">
+          <svg width="30" height="30" viewBox="0 0 128 128" fill="none" aria-hidden="true">
+            <path d="M 78 50 L 78 29 A 21 21 0 0 1 92.8 64.8 Z" fill="currentColor" fill-opacity="0.22" />
+            <line x1="62" y1="66" x2="29" y2="99" stroke="currentColor" stroke-width="12" stroke-linecap="round" />
+            <line x1="34" y1="94" x2="43" y2="103" stroke="currentColor" stroke-width="9.5" stroke-linecap="round" />
+            <line x1="46" y1="82" x2="54" y2="90" stroke="currentColor" stroke-width="9.5" stroke-linecap="round" />
+            <circle cx="78" cy="50" r="23" stroke="currentColor" stroke-width="10.5" />
+            <line x1="78" y1="50" x2="78" y2="36" stroke="currentColor" stroke-width="5" stroke-linecap="round" />
+            <line x1="78" y1="50" x2="87" y2="59" stroke="currentColor" stroke-width="5" stroke-linecap="round" />
+            <circle cx="78" cy="50" r="4.8" fill="currentColor" />
+          </svg>
+        </div>
+        <h2 id="setupHeading">Create your vault</h2>
+        <p class="muted">Zero-knowledge local encryption (AES-256-GCM). Nothing ever leaves your browser.</p>
+      </div>
+
+      <form id="setupForm" class="auth-card stack">
+        <div class="field">
+          <label for="setupPassword">Master Password</label>
+          <div class="input-with-btn">
+            <input id="setupPassword" type="password" autocomplete="new-password" minlength="12" required placeholder="At least 12 characters" />
+            <button type="button" class="eye-btn" data-toggle-pw="setupPassword" aria-label="Show password">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+          <div class="strength-meter" aria-live="polite">
+            <div class="strength-track"><div id="setupStrengthFill" class="strength-fill"></div></div>
+            <span id="setupStrengthLabel" class="strength-label">Enter at least 12 characters</span>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="setupPasswordConfirm">Confirm Master Password</label>
+          <div class="input-with-btn">
+            <input id="setupPasswordConfirm" type="password" autocomplete="new-password" minlength="12" required placeholder="Re-enter password" />
+            <button type="button" class="eye-btn" data-toggle-pw="setupPasswordConfirm" aria-label="Show confirm password">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <p id="setupError" class="inline-alert inline-alert-danger hidden" role="alert"></p>
+        <button type="submit" class="btn btn-primary btn-lg btn-full">Create Encrypted Vault</button>
+      </form>
+    </main>
+
+    <!-- Lock Screen View -->
+    <main id="lockView" class="view auth-view hidden" aria-labelledby="lockHeading">
+      <div class="auth-hero">
+        <div class="auth-emblem">
+          <svg width="30" height="30" viewBox="0 0 128 128" fill="none" aria-hidden="true">
+            <path d="M 78 50 L 78 29 A 21 21 0 0 1 92.8 64.8 Z" fill="currentColor" fill-opacity="0.22" />
+            <line x1="62" y1="66" x2="29" y2="99" stroke="currentColor" stroke-width="12" stroke-linecap="round" />
+            <line x1="34" y1="94" x2="43" y2="103" stroke="currentColor" stroke-width="9.5" stroke-linecap="round" />
+            <line x1="46" y1="82" x2="54" y2="90" stroke="currentColor" stroke-width="9.5" stroke-linecap="round" />
+            <circle cx="78" cy="50" r="23" stroke="currentColor" stroke-width="10.5" />
+            <line x1="78" y1="50" x2="78" y2="36" stroke="currentColor" stroke-width="5" stroke-linecap="round" />
+            <line x1="78" y1="50" x2="87" y2="59" stroke="currentColor" stroke-width="5" stroke-linecap="round" />
+            <circle cx="78" cy="50" r="4.8" fill="currentColor" />
+          </svg>
+        </div>
+        <h2 id="lockHeading">Vault Locked</h2>
+        <p class="muted">Enter your master password to view your 2FA codes.</p>
+      </div>
+
+      <form id="lockForm" class="auth-card stack">
+        <div class="field">
+          <label for="unlockPassword">Master Password</label>
+          <div class="input-with-btn">
+            <input id="unlockPassword" type="password" autocomplete="current-password" required placeholder="Enter master password" />
+            <button type="button" class="eye-btn" data-toggle-pw="unlockPassword" aria-label="Show password">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <p id="unlockError" class="inline-alert inline-alert-danger hidden" role="alert"></p>
+        <button type="submit" class="btn btn-primary btn-lg btn-full" id="unlockSubmitBtn">Unlock</button>
+      </form>
+
+      <div class="auth-footer">
+        <button type="button" id="forgotResetBtn" class="link-btn danger-text">Forgot password? Reset vault</button>
+      </div>
+    </main>
+
+    <!-- Main Accounts View -->
+    <main id="mainView" class="view main-view hidden">
+      <div class="sticky-controls">
+        <div class="search-wrap">
+          <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="11" cy="11" r="8" />
+            <line x1="21" y1="21" x2="16.65" y2="16.65" />
+          </svg>
+          <input type="search" id="searchInput" class="search-input" placeholder="Search issuer or account..." aria-label="Search accounts" />
+        </div>
+
+        <div id="siteFilterBanner" class="site-filter-banner hidden" role="status">
+          <span id="siteFilterLabel" class="site-filter-label"></span>
+          <button type="button" id="toggleSiteFilterBtn" class="link-btn"></button>
+        </div>
+
+        <div id="clipboardBanner" class="clipboard-banner hidden" role="status" aria-live="polite">
+          <span>Clipboard clears in <strong id="clipboardCountdown">30</strong>s while this popup is open</span>
+          <button type="button" id="clearClipboardNowBtn" class="link-btn">Clear now</button>
+        </div>
+      </div>
+
+      <div class="main-scroll">
+        <div id="loadingSkeleton" class="skeleton-list hidden" aria-hidden="true">
+          <div class="skeleton-card"><div class="skeleton-circle"></div><div class="skeleton-lines"><div class="skeleton-line w60"></div><div class="skeleton-line w40"></div></div><div class="skeleton-code"></div></div>
+          <div class="skeleton-card"><div class="skeleton-circle"></div><div class="skeleton-lines"><div class="skeleton-line w50"></div><div class="skeleton-line w70"></div></div><div class="skeleton-code"></div></div>
+          <div class="skeleton-card"><div class="skeleton-circle"></div><div class="skeleton-lines"><div class="skeleton-line w60"></div><div class="skeleton-line w40"></div></div><div class="skeleton-code"></div></div>
+        </div>
+
+        <ul id="accountList" class="account-list" aria-label="Saved TOTP accounts"></ul>
+
+        <div id="emptyState" class="empty-state hidden">
+          <div class="empty-illustration" aria-hidden="true">
+            <svg width="76" height="76" viewBox="0 0 128 128" fill="none">
+              <defs>
+                <linearGradient id="emptyGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#3B41C5" />
+                  <stop offset="100%" stop-color="#0D9488" />
+                </linearGradient>
+              </defs>
+              <circle cx="64" cy="64" r="56" fill="#E0F2FE" fill-opacity="0.7" />
+              <rect x="28" y="28" width="72" height="72" rx="18" fill="url(#emptyGrad)" />
+              <path d="M 73 57 L 73 43 A 14 14 0 0 1 83 67 Z" fill="#E0F2FE" fill-opacity="0.35" />
+              <line x1="62" y1="68" x2="42" y2="88" stroke="#FFFFFF" stroke-width="7.5" stroke-linecap="round" />
+              <line x1="45" y1="85" x2="51" y2="91" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round" />
+              <line x1="53" y1="77" x2="58" y2="82" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round" />
+              <circle cx="73" cy="57" r="14.5" stroke="#FFFFFF" stroke-width="6.5" />
+              <line x1="73" y1="57" x2="73" y2="48" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" />
+              <line x1="73" y1="57" x2="79" y2="63" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" />
+              <circle cx="73" cy="57" r="3" fill="#FFFFFF" />
+            </svg>
+          </div>
+          <h2 id="emptyTitle">No accounts yet</h2>
+          <p id="emptyDesc" class="muted">Secure your logins with 2FA codes stored encrypted on this device.</p>
+          <div class="empty-actions" id="emptyActions">
+            <button type="button" id="emptyAddBtn" class="btn btn-primary">Add your first account</button>
+          </div>
+          <div class="empty-actions hidden" id="emptySiteActions">
+            <button type="button" id="emptyShowAllBtn" class="btn btn-secondary"></button>
+            <button type="button" id="emptyAddForSiteBtn" class="btn btn-primary"></button>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- Manual Add / Edit Account Sheet -->
+    <div id="accountModal" class="sheet-modal hidden" role="dialog" aria-modal="true" aria-labelledby="accountModalTitle">
+      <div class="modal-backdrop" data-close-modal="accountModal"></div>
+      <div class="sheet-panel">
+        <div class="modal-header">
+          <h2 id="accountModalTitle">Add Account</h2>
+          <button type="button" class="icon-btn" data-close-modal="accountModal" aria-label="Close">✕</button>
+        </div>
+
+        <div class="sheet-body stack">
+          <div id="accountAddTabs" class="tab-bar tab-bar-2" role="tablist" aria-label="Add TOTP method">
+            <button type="button" role="tab" id="tabManualAdd" class="tab-btn active" aria-selected="true">Manual</button>
+            <button type="button" role="tab" id="tabScanQr" class="tab-btn" aria-selected="false">Scan QR</button>
+          </div>
+
+          <div id="scanTabSection" class="scan-card hidden">
+            <p class="muted">Open a webpage displaying a 2FA TOTP QR code, then scan the active browser tab.</p>
+            <button type="button" id="scanTabQrBtn" class="btn btn-primary btn-full">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><rect x="7" y="7" width="10" height="10" rx="1"/></svg>
+              <span>Scan QR from Current Tab</span>
+            </button>
+            <p class="muted">Need Google Authenticator batch migration or backup files? Open Menu → Backup &amp; Restore.</p>
+          </div>
+
+          <form id="accountForm" class="stack">
+            <input type="hidden" id="editAccountId" />
+            <div class="field">
+              <label for="accIssuer">Issuer</label>
+              <input id="accIssuer" type="text" required placeholder="e.g. GitHub, Google" maxlength="80" />
+            </div>
+            <div class="field">
+              <label for="accName">Account Name</label>
+              <input id="accName" type="text" required placeholder="e.g. alice@example.com" maxlength="120" />
+            </div>
+            <div class="field">
+              <label for="accSecret">Secret Key (Base32)</label>
+              <div class="input-with-btn">
+                <input id="accSecret" type="password" required autocomplete="off" spellcheck="false" placeholder="JBSWY3DPEHPK3PXP" />
+                <button type="button" id="toggleSecretVisBtn" class="eye-btn" aria-label="Show or hide secret">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                </button>
+              </div>
+            </div>
+
+            <details class="advanced-details">
+              <summary>Advanced settings</summary>
+              <div class="advanced-grid">
+                <div class="field">
+                  <label for="accAlgorithm">Algorithm</label>
+                  <select id="accAlgorithm">
+                    <option value="SHA1">SHA-1</option>
+                    <option value="SHA256">SHA-256</option>
+                    <option value="SHA512">SHA-512</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="accDigits">Digits</label>
+                  <select id="accDigits">
+                    <option value="6">6 digits</option>
+                    <option value="8">8 digits</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="accPeriod">Period (s)</label>
+                  <input id="accPeriod" type="number" min="5" max="300" value="30" required />
+                </div>
+              </div>
+            </details>
+
+            <div class="modal-footer">
+              <button type="button" class="btn btn-ghost" data-close-modal="accountModal">Cancel</button>
+              <button type="submit" class="btn btn-primary" id="saveAccountBtn">Save Account</button>
+            </div>
+          </form>
+
+          <p id="sheetError" class="inline-alert inline-alert-danger hidden" role="alert"></p>
+          <p id="sheetStatus" class="inline-alert inline-alert-ok hidden" role="status"></p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Settings / Options Modal -->
+    <div id="settingsModal" class="sheet-modal hidden" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+      <div class="modal-backdrop" data-close-modal="settingsModal"></div>
+      <div class="sheet-panel">
+        <div class="modal-header">
+          <div class="modal-header-left">
+            <button type="button" id="optionsBackBtn" class="icon-btn hidden" aria-label="Back to options">←</button>
+            <h2 id="settingsModalTitle">Settings</h2>
+          </div>
+          <button type="button" class="icon-btn" data-close-modal="settingsModal" aria-label="Close">✕</button>
+        </div>
+
+        <div class="sheet-body options-body">
+          <nav id="optionsMenuPane" class="options-groups" aria-label="Extension options">
+            <div class="options-group">
+              <button type="button" class="options-item" data-option-panel="advisor">
+                <svg class="options-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.2 1 2v.3h6v-.3c0-.8.4-1.5 1-2A7 7 0 0 0 12 2z"/></svg>
+                <span class="options-label">Advisor</span>
+                <span id="advisorCountBadge" class="options-badge hidden"></span>
+                <span class="options-chevron" aria-hidden="true">›</span>
+              </button>
+              <button type="button" class="options-item" data-option-panel="permissions">
+                <svg class="options-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+                <span class="options-label">Permissions</span>
+                <span class="options-chevron" aria-hidden="true">›</span>
+              </button>
+            </div>
+
+            <div class="options-group">
+              <button type="button" class="options-item" data-option-panel="security">
+                <svg class="options-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                <span class="options-label">Security</span>
+                <span class="options-chevron" aria-hidden="true">›</span>
+              </button>
+              <button type="button" class="options-item" data-option-panel="clock">
+                <svg class="options-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+                <span class="options-label">Clock Offset</span>
+                <span class="options-chevron" aria-hidden="true">›</span>
+              </button>
+              <button type="button" class="options-item" data-option-panel="preferences">
+                <svg class="options-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                <span class="options-label">Preferences</span>
+                <span class="options-chevron" aria-hidden="true">›</span>
+              </button>
+            </div>
+
+            <div class="options-group">
+              <button type="button" class="options-item" data-option-panel="feedback">
+                <svg class="options-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                <span class="options-label">Feedback</span>
+                <span class="options-chevron" aria-hidden="true">›</span>
+              </button>
+              <button type="button" class="options-item" data-option-panel="translate">
+                <svg class="options-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                <span class="options-label">Translate</span>
+                <span class="options-chevron" aria-hidden="true">›</span>
+              </button>
+              <button type="button" class="options-item" data-option-panel="source">
+                <svg class="options-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+                <span class="options-label">Source Code</span>
+                <span class="options-chevron" aria-hidden="true">›</span>
+              </button>
+              <button type="button" class="options-item" data-option-panel="about">
+                <svg class="options-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                <span class="options-label">About</span>
+                <span class="options-chevron" aria-hidden="true">›</span>
+              </button>
+            </div>
+          </nav>
+
+          <div id="optionsSubPane" class="stack hidden">
+            <section id="panel-advisor" class="option-panel stack hidden">
+              <p class="muted">Offline vault hygiene &amp; security checks.</p>
+              <ul id="advisorList" class="info-list"></ul>
+            </section>
+
+            <section id="panel-permissions" class="option-panel stack hidden">
+              <p class="muted">Minimal Manifest V3 permissions with zero website host access and <code>connect-src 'none'</code>.</p>
+              <ul id="permissionsList" class="info-list"></ul>
+            </section>
+
+            <section id="panel-security" class="option-panel stack hidden">
+              <div class="field">
+                <label for="autoLockSelect">Lock after (idle timeout)</label>
+                <select id="autoLockSelect">
+                  <option value="1">1 minute</option>
+                  <option value="5">5 minutes</option>
+                  <option value="15">15 minutes</option>
+                  <option value="30">30 minutes</option>
+                  <option value="0">Only when browser closes</option>
+                </select>
+              </div>
+
+              <div class="field">
+                <label for="clipboardClearSelect">Clipboard auto-clear</label>
+                <select id="clipboardClearSelect">
+                  <option value="15">15 seconds</option>
+                  <option value="30">30 seconds (Default)</option>
+                  <option value="60">60 seconds</option>
+                  <option value="0">Do not auto-clear</option>
+                </select>
+                <span class="muted">Runs while the popup or Backup tab is open. If you close it first, the clipboard is cleared the next time you open Tick2FA. Anything else you copied in the meantime is cleared too.</span>
+              </div>
+
+              <details class="advanced-details">
+                <summary>Change Master Password</summary>
+                <form id="changePasswordForm" class="stack-sm mt-sm">
+                  <div class="field">
+                    <label for="newMasterPw">New Master Password</label>
+                    <div class="input-with-btn">
+                      <input id="newMasterPw" type="password" required minlength="12" maxlength="256" autocomplete="new-password" placeholder="At least 12 characters" />
+                      <button type="button" class="eye-btn" data-toggle-pw="newMasterPw" aria-label="Show new password">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label for="newMasterPwConfirm">Confirm New Master Password</label>
+                    <div class="input-with-btn">
+                      <input id="newMasterPwConfirm" type="password" required minlength="12" maxlength="256" autocomplete="new-password" placeholder="Re-enter new password" />
+                      <button type="button" class="eye-btn" data-toggle-pw="newMasterPwConfirm" aria-label="Show confirm new password">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                      </button>
+                    </div>
+                  </div>
+                  <p class="muted">Changing your master password re-encrypts the vault with a new salt and locks your session.</p>
+                  <button type="submit" class="btn btn-secondary btn-sm">Update Master Password</button>
+                </form>
+              </details>
+
+              <div class="modal-footer spread">
+                <button type="button" id="settingsResetVaultBtn" class="btn btn-danger btn-sm">Reset Vault</button>
+                <button type="button" id="settingsLockNowBtn" class="btn btn-secondary btn-sm">Lock Now</button>
+              </div>
+            </section>
+
+            <section id="panel-clock" class="option-panel stack hidden">
+              <p class="muted">Offline time calibration for TOTP drift (network blocked via <code>connect-src 'none'</code>).</p>
+              <div class="info-card stack-sm">
+                <div class="kv-row"><span>System UTC</span><strong id="clockSystemUtc">--:--:--</strong></div>
+                <div class="kv-row"><span>Applied Offset</span><strong id="clockOffsetLabel">0s</strong></div>
+                <div class="kv-row"><span>TOTP Clock UTC</span><strong id="clockAdjustedUtc">--:--:--</strong></div>
+              </div>
+              <div class="clock-steppers">
+                <button type="button" class="btn btn-secondary btn-xs" data-clock-delta="-5">-5s</button>
+                <button type="button" class="btn btn-secondary btn-xs" data-clock-delta="-1">-1s</button>
+                <button type="button" class="btn btn-ghost btn-xs" id="clockResetBtn">Reset</button>
+                <button type="button" class="btn btn-secondary btn-xs" data-clock-delta="1">+1s</button>
+                <button type="button" class="btn btn-secondary btn-xs" data-clock-delta="5">+5s</button>
+              </div>
+              <div class="field">
+                <label for="clockRefTimeInput">Reference UTC time (HH:MM:SS)</label>
+                <div class="input-with-btn">
+                  <input id="clockRefTimeInput" type="text" placeholder="e.g. 15:04:27" spellcheck="false" />
+                  <button type="button" id="clockCalibrateBtn" class="btn btn-primary btn-xs">Apply</button>
+                </div>
+              </div>
+            </section>
+
+            <section id="panel-preferences" class="option-panel stack hidden">
+              <div class="field">
+                <label for="themeSelect">Theme</label>
+                <select id="themeSelect">
+                  <option value="system">Match system</option>
+                  <option value="light">Light</option>
+                  <option value="dark">Dark</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="scaleSelect">Scale</label>
+                <select id="scaleSelect">
+                  <option value="85">85%</option>
+                  <option value="100">100%</option>
+                  <option value="115">115%</option>
+                  <option value="125">125%</option>
+                </select>
+              </div>
+              <div class="toggle-group">
+                <label class="switch-row" for="filterByUrlCheckbox">
+                  <span class="switch-meta">
+                    <span>Smart Filter</span>
+                    <span class="switch-sub">Show accounts matching the current site first</span>
+                  </span>
+                  <input id="filterByUrlCheckbox" class="switch" type="checkbox" checked />
+                </label>
+                <label class="switch-row" for="maskCodesCheckbox">
+                  <span class="switch-meta">
+                    <span>Hide codes until clicked</span>
+                    <span class="switch-sub">Prevent shoulder-surfing until tapped</span>
+                  </span>
+                  <input id="maskCodesCheckbox" class="switch" type="checkbox" checked />
+                </label>
+                <label class="switch-row" for="autoMaskAfterCopyCheckbox">
+                  <span class="switch-meta">
+                    <span>Auto-mask 3s after copying</span>
+                    <span class="switch-sub">Re-hides revealed digits automatically</span>
+                  </span>
+                  <input id="autoMaskAfterCopyCheckbox" class="switch" type="checkbox" checked />
+                </label>
+                <label class="switch-row" for="groupCodesCheckbox">
+                  <span class="switch-meta">
+                    <span>Group digits (123 456)</span>
+                    <span class="switch-sub">Easier visual reading for 6 &amp; 8 digits</span>
+                  </span>
+                  <input id="groupCodesCheckbox" class="switch" type="checkbox" checked />
+                </label>
+              </div>
+            </section>
+
+            <section id="panel-feedback" class="option-panel stack hidden">
+              <p class="muted">Zero telemetry is sent. Copy sanitized diagnostics (no secrets or account names) and report via <a href="https://github.com/torag/tick2fa/issues" target="_blank" rel="noopener noreferrer">GitHub Issues</a> or <code>Tick2FA@torag.bd</code>.</p>
+              <textarea id="feedbackDiagnosticsText" rows="5" readonly></textarea>
+              <div class="row-end">
+                <button type="button" id="copyDiagnosticsBtn" class="btn btn-secondary btn-sm">Copy Diagnostics</button>
+              </div>
+            </section>
+
+            <section id="panel-translate" class="option-panel stack hidden">
+              <div class="field">
+                <label for="languageSelect">Interface Language</label>
+                <select id="languageSelect">
+                  <option value="en">English (en)</option>
+                  <option value="es">Español (es)</option>
+                  <option value="fr">Français (fr)</option>
+                  <option value="de">Deutsch (de)</option>
+                </select>
+              </div>
+            </section>
+
+            <section id="panel-source" class="option-panel stack hidden">
+              <p class="muted">100% locally bundled vanilla ES modules (<a href="https://github.com/torag/tick2fa" target="_blank" rel="noopener noreferrer">Open-source repository</a>):</p>
+              <ul class="info-list">
+                <li class="info-item"><strong>manifest.json</strong><span>MV3 config &amp; strict CSP</span></li>
+                <li class="info-item"><strong>src/crypto.js</strong><span>PBKDF2-SHA256 + AES-256-GCM (AAD)</span></li>
+                <li class="info-item"><strong>src/totp.js</strong><span>RFC 6238 Web Crypto HMAC</span></li>
+                <li class="info-item"><strong>backup.html</strong><span>Isolated tab for all backup &amp; import flows</span></li>
+              </ul>
+            </section>
+
+            <section id="panel-about" class="option-panel stack hidden">
+              <div class="info-card stack-sm">
+                <div class="kv-row"><span>Extension</span><strong id="aboutName">Tick2FA</strong></div>
+                <div class="kv-row"><span>Version</span><strong id="aboutVersion">1.0.1</strong></div>
+                <div class="kv-row"><span>Developer</span><strong id="aboutAuthor">Minhaj Ul Karim Torag</strong></div>
+                <div class="kv-row"><span>Contact</span><strong>Tick2FA@torag.bd</strong></div>
+                <div class="kv-row"><span>Source</span><a id="aboutSource" href="https://github.com/torag/tick2fa" target="_blank" rel="noopener noreferrer">GitHub</a></div>
+                <div class="kv-row"><span>License</span><strong>MIT</strong></div>
+                <div class="kv-row"><span>Audit Status</span><strong>Not independently audited</strong></div>
+                <div class="kv-row"><span>Vault KDF</span><strong>PBKDF2-SHA256 (600k)</strong></div>
+                <div class="kv-row"><span>Cipher</span><strong>AES-256-GCM (AAD)</strong></div>
+                <div class="kv-row"><span>Network</span><strong>Blocked (connect-src 'none')</strong></div>
+              </div>
+            </section>
+
+            <p id="settingsStatus" class="inline-alert inline-alert-ok hidden" role="status"></p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Confirmation Dialog -->
+    <div id="confirmModal" class="dialog-modal hidden" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+      <div class="modal-backdrop" data-close-modal="confirmModal"></div>
+      <div class="dialog-panel">
+        <div class="modal-header">
+          <h2 id="confirmTitle">Confirm Action</h2>
+          <button type="button" class="icon-btn" data-close-modal="confirmModal" aria-label="Close">✕</button>
+        </div>
+        <div class="sheet-body stack">
+          <p id="confirmMessage" class="muted"></p>
+          <div id="confirmTypedField" class="field hidden">
+            <label id="confirmTypedLabel" for="confirmTypedInput">Type to confirm</label>
+            <input id="confirmTypedInput" type="text" autocomplete="off" spellcheck="false" />
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-ghost" id="confirmCancelBtn">Cancel</button>
+            <button type="button" class="btn btn-danger" id="confirmOkBtn">Confirm</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Master Password Re-Auth Dialog -->
+    <div id="reauthModal" class="dialog-modal hidden" role="dialog" aria-modal="true" aria-labelledby="reauthTitle">
+      <div class="modal-backdrop" data-close-modal="reauthModal"></div>
+      <div class="dialog-panel">
+        <div class="modal-header">
+          <h2 id="reauthTitle">Verify Master Password</h2>
+          <button type="button" class="icon-btn" data-close-modal="reauthModal" aria-label="Close">✕</button>
+        </div>
+        <form id="reauthForm" class="sheet-body stack">
+          <p id="reauthMessage" class="muted">Re-enter your master password to continue.</p>
+          <div class="field">
+            <label for="reauthPassword">Master Password</label>
+            <div class="input-with-btn">
+              <input id="reauthPassword" type="password" required autocomplete="current-password" placeholder="Enter master password" />
+              <button type="button" class="eye-btn" data-toggle-pw="reauthPassword" aria-label="Show password">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
+            </div>
+          </div>
+          <p id="reauthError" class="inline-alert inline-alert-danger hidden" role="alert"></p>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-ghost" id="reauthCancelBtn">Cancel</button>
+            <button type="submit" class="btn btn-primary" id="reauthSubmitBtn">Verify</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Toast -->
+    <div id="toast" class="toast hidden" role="status" aria-live="polite">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polyline points="20 6 9 17 4 12" />
+      </svg>
+      <span id="toastText"></span>
+    </div>
+  </div>
+
+  <script src="../../lib/jsqr.js"></script>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

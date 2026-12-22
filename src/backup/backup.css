@@ -1,0 +1,334 @@
+/* Backup & Restore Full-Tab Workspace Styles */
+html,
+body {
+  width: 100%;
+  height: auto;
+  max-height: none;
+  min-height: 100vh;
+}
+
+.backup-shell {
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 20px 16px 56px;
+}
+
+.backup-topbar {
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  box-shadow: var(--sh-sm);
+  gap: 10px;
+  flex-wrap: wrap;
+  overflow: hidden;
+}
+
+.backup-topbar .switch-row {
+  border-bottom: none;
+  padding: 2px 6px;
+}
+
+.backup-auth-card {
+  max-width: 460px;
+  width: 100%;
+  margin: 28px auto;
+}
+
+.backup-workspace-grid {
+  display: grid;
+  grid-template-columns: 244px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.backup-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  position: sticky;
+  top: 76px;
+}
+
+.backup-summary-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  padding: 12px 14px;
+  box-shadow: var(--sh-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.backup-nav {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  padding: 6px;
+  box-shadow: var(--sh-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nav-rail-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 11px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--tr), color var(--tr), border-color var(--tr);
+}
+
+.nav-rail-btn:hover {
+  background: var(--surface-alt);
+  color: var(--text);
+}
+
+.nav-rail-btn.active {
+  background: var(--accent-soft);
+  border-color: rgba(37, 99, 235, 0.28);
+  color: var(--brand-indigo);
+}
+:root[data-theme="dark"] .nav-rail-btn.active { color: var(--text); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .nav-rail-btn.active { color: var(--text); }
+}
+
+.nav-rail-danger.active {
+  background: var(--danger-soft);
+  border-color: rgba(220, 38, 38, 0.3);
+  color: var(--danger);
+}
+
+.rail-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 10px 8px 34px;
+  margin: 0;
+  list-style: none;
+}
+
+.rail-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.rail-step-num {
+  width: 18px;
+  height: 18px;
+  border-radius: 99px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.rail-step.active {
+  color: var(--accent);
+  font-weight: 700;
+}
+.rail-step.active .rail-step-num {
+  background: var(--brand-grad);
+  border-color: transparent;
+  color: #ffffff;
+}
+.rail-step.done {
+  color: var(--ok);
+}
+.rail-step.done .rail-step-num {
+  background: var(--ok-soft);
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.backup-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.backup-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  padding: 20px;
+  box-shadow: var(--sh-sm);
+}
+
+.backup-card h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.wizard-header {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wizard-step-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--accent);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.wizard-progress {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.wizard-dot {
+  height: 5px;
+  border-radius: 99px;
+  background: var(--surface-alt);
+  transition: background var(--tr);
+}
+
+.wizard-dot.active {
+  background: var(--brand-grad);
+}
+
+.wizard-dot.done {
+  background: var(--ok);
+}
+
+.choice-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 13px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-alt);
+  cursor: pointer;
+  transition: border-color var(--tr), background var(--tr);
+}
+
+.choice-card:has(input:checked) {
+  border-color: var(--brand-blue);
+  background: var(--accent-soft);
+}
+
+.choice-card.choice-danger:has(input:checked) {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.choice-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.choice-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.wizard-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.wizard-actions-right {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.help-note {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin: 0;
+}
+
+.text-center {
+  text-align: center;
+}
+
+.success-emblem {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: var(--ok-soft);
+  color: var(--ok);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.preview-list-lg {
+  max-height: 260px;
+}
+
+.summary-pill {
+  padding: 8px 11px;
+  border-radius: var(--r-sm);
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.self-test-pre {
+  margin: 0;
+  padding: 10px;
+  border-radius: var(--r-sm);
+  background: var(--surface-alt);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  overflow-x: auto;
+}
+
+@media (max-width: 760px) {
+  .backup-shell {
+    padding: 12px 10px 40px;
+  }
+  .backup-workspace-grid {
+    grid-template-columns: 1fr;
+  }
+  .backup-rail {
+    position: static;
+  }
+  .backup-nav {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 6px;
+  }
+  .rail-steps {
+    display: none;
+  }
+  .backup-card {
+    padding: 15px;
+  }
+}

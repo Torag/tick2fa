@@ -1,0 +1,39 @@
+name: Bug Report
+description: Report a bug (never include real secrets or backups)
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **SECURITY REMINDER:** Do NOT paste real TOTP secret keys, `otpauth://` or `otpauth-migration://` URIs, QR screenshots, passwords, or `.authbackup` files here. For security vulnerabilities, see `SECURITY.md` and report privately.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce (using synthetic/RFC test data only)
+      placeholder: |
+        1. Open extension popup...
+        2. Use RFC test secret GEZDGNBVGY3TQOJQ...
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Extension & Browser Version
+      placeholder: "Tick2FA v1.0.0, Chrome 132 on Windows 11"
+    validations:
+      required: true
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Privacy & Safety Check
+      options:
+        - label: I confirmed this report contains zero real TOTP secrets, QR codes, passwords, backups, or personal emails.
+          required: true

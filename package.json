@@ -1,0 +1,36 @@
+{
+  "name": "tick2fa",
+  "version": "1.0.1",
+  "description": "Offline, encrypted two-factor codes. AES-256-GCM local vault, active-tab QR scan, and Google Authenticator import.",
+  "author": "Minhaj Ul Karim Torag <Tick2FA@torag.bd> (https://github.com/torag/tick2fa)",
+  "license": "MIT",
+  "homepage": "https://github.com/torag/tick2fa",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/torag/tick2fa.git"
+  },
+  "bugs": {
+    "url": "https://github.com/torag/tick2fa/issues",
+    "email": "Tick2FA@torag.bd"
+  },
+  "keywords": [
+    "chrome-extension",
+    "manifest-v3",
+    "totp",
+    "2fa",
+    "authenticator",
+    "web-crypto",
+    "offline"
+  ],
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "node scripts/lint-security.mjs",
+    "build": "node scripts/build.mjs",
+    "sbom": "node scripts/sbom.mjs",
+    "test": "node --test tests/*.test.js",
+    "test:e2e": "node --test tests/e2e.chromium.mjs",
+    "test:all": "node --test tests/*.test.js tests/e2e.chromium.mjs",
+    "audit": "npm audit --audit-level=low"
+  }
+}

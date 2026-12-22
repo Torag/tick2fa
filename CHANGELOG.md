@@ -1,0 +1,32 @@
+# Changelog — Tick2FA
+
+All notable changes to Tick2FA (`tick2fa`) are documented in this file.
+
+## [1.0.1] — 2026-12-22
+
+### Security review
+
+This was an internal review. Tick2FA is still **not independently audited**.
+
+- **Removed autofill, the right-click menu and saved websites.** Tick2FA no longer types codes into pages and no longer asks for the `scripting` or `contextMenus` permissions; it now uses only `storage`, `activeTab`, `clipboardWrite` and `alarms`. Websites and autofill settings saved by earlier test builds are removed on the next unlock or update. The Smart Filter still lists matching accounts first, using the issuer name only. Accounts that match a site by name only are labelled.
+- **Passwords:** new master and backup passwords need 12 characters (an emoji counts as one) and are refused if common, a repeated short piece (`qwertyqwerty`), a keyboard or alphabet run, or a common word padded with digits or symbols (`Password1234!`, `iloveyou2026`); existing vaults still open. Generated backup passphrases have 10 words. Deleting an account always asks for the password.
+- **Clipboard:** clearing overwrites the clipboard with empty text and never reads it; no hash of the copied code is stored. A failed erase is retried, and opening the Backup tab with a clear pending no longer breaks the page.
+- **Locking:** status polling and on-screen code refreshes no longer postpone auto-lock, and exports or restores that finish after a lock show nothing. Deleting a locked vault requires typing `RESET`, checked by the service worker.
+- **Accounts:** periods outside 5–300 seconds and digit counts other than 6 or 8 are refused instead of being silently changed. Names and issuers are shown in full and cut only on whole characters, more invisible characters are removed, and names mixing Latin with Cyrillic or Greek letters are labelled.
+- **QR images:** image size is read from the file header before decoding, and images over 10,000 px or 40 megapixels, or in an unknown format, are refused.
+- **Backups:** accept the same periods (5–300 s) and 1,000 accounts as the vault. Undo warns before discarding later changes, and its snapshot is deleted on expiry and at browser start.
+- **Import:** text import accepts 1,000 accounts and 2 MB, so full plaintext exports can be imported again. Periods in `otpauth://` links and text files must be whole seconds from 5 to 300; fractions such as `30.4` are refused instead of rounded.
+- **Password prompts:** a typed password always stays with the action it was typed for.
+- **Data handling:** invisible characters no longer hide duplicate accounts, and reset restores default settings.
+- **Release:** exact CSP, permission and jsQR hash checks in lint, which now also flags any use of `fetch`, script and frame elements, and dangerous properties reached with brackets (still a backstop, not a guarantee), pinned Node.js version and line endings, and a check of the tag's signature, name, version and branch that fails closed. Publishing still needs `.github/allowed_signers` on `main`.
+- **CI:** runs the browser tests (the installed extension in headless Chromium) as well as the unit tests.
+
+## [1.0.0] — 2026-12-17
+
+### Initial Public Release (`v1.0.0`)
+- Manifest V3 offline TOTP authenticator supporting RFC 6238 (`HMAC-SHA1`, `HMAC-SHA256`, `HMAC-SHA512`), 6/8 digits, configurable periods, and offline clock calibration (`src/totp.js`).
+- AES-256-GCM encrypted vault with PBKDF2-HMAC-SHA256 (`600,000` iterations, random 16-byte salt & 12-byte IV, header AAD binding, and atomic staged `vaultNext` commits) (`src/crypto.js`, `src/background.js`).
+- Memory-only unlocked session (`chrome.storage.session` restricted to `TRUSTED_CONTEXTS`), `chrome.alarms` auto-lock, shared exponential backoff throttling, and reusable master-password re-authentication (`src/popup/reauth.js`).
+- Active-tab site-aware filtering (`src/urlMatch.js`), click-to-copy with clipboard clearing while Tick2FA is open or the next time it opens, optional code masking, and single-TOTP active-tab QR scanning (`src/totpQrScan.js`, `src/qrCore.js`).
+- Isolated `backup.html` workspace for `.authbackup` v1 encrypted backups/restores (Merge/Replace + 10-minute Undo snapshot), Google Authenticator `otpauth-migration://` multi-batch import, `.txt`/`.csv` import, and guarded plaintext export (`src/backup/`).
+- Clock-Bow Key UI with instant light/dark theme switching, keyboard focus trapping, strict CSP (`connect-src 'none'`, zero inline scripts/styles), deterministic ZIP builds, and CycloneDX SBOM.

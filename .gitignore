@@ -1,0 +1,33 @@
+# Dependencies & lock caches
+node_modules/
+npm-debug.log*
+*.log
+
+# Build outputs & release archives
+dist/
+build/
+coverage/
+*.zip
+*.crx
+*.xpi
+
+# Signing keys, secrets & local environment
+.env
+.env.*
+*.pem
+*.key
+*.p12
+
+# User vault exports & sensitive backups (never commit)
+*.authbackup
+*-otpauth-*.txt
+otpauth-*.txt
+
+# Test failure artifacts, editor folders & OS clutter
+tests/e2e-failures/
+test-results/
+playwright-report/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

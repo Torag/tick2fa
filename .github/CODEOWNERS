@@ -1,0 +1,17 @@
+# Require explicit review for security-critical, cryptographic, and manifest files.
+*                       @torag
+/manifest.json          @torag
+/package.json           @torag
+/package-lock.json      @torag
+/src/crypto.js          @torag
+/src/totp.js            @torag
+/src/base32.js          @torag
+/src/background.js      @torag
+/src/qrCore.js          @torag
+/src/totpQrScan.js      @torag
+/src/popup/reauth.js    @torag
+/src/backup/            @torag
+/backup.html            @torag
+/lib/                   @torag
+/scripts/               @torag
+/.github/workflows/     @torag

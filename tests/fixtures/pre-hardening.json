@@ -1,0 +1,35 @@
+{
+  "note": "Synthetic data written by the code before the 2026-12-22 fixes.",
+  "backupPassword": "synthetic-Backup-pw-1",
+  "vaultPassword": "abc123",
+  "backup": {
+    "format": "authbackup",
+    "v": 1,
+    "kdf": {
+      "name": "PBKDF2",
+      "hash": "SHA-256",
+      "iter": 600000,
+      "salt": "ZYynXFRdB4I2BIqS2x2RYQ=="
+    },
+    "cipher": {
+      "name": "AES-256-GCM",
+      "iv": "9r7jFwKF5a2JKAfG"
+    },
+    "ct": "Kth5YV92lQbTD6PjGeuEOHWdmadMNfg/i6jOOCKo0FVV4ohmKJv28RyRoKZ7qAtGDP9dHq15NTdFmJf3FQAvxfGwsLauDrtbKnokFwLTUrUjdvG/8lVCGQ8881Ujrzj+ea+K7JSp0pvqIBmwngrV3ON4j7DR/2WAn4n0hPtNABtGvYLURocYjavxtxzsz/hKCt3NDqNmogMfhyHM41y2zam4ZWzHOD5LlQWpHzVcwqgaY13niGbKwo8xLgaKY6OZurwSCxd6MnqbhJKlCZOY1pccHqoVpwjRNER9xFt1V8BQf72YFxQvrD4fXC57mO6vTu8FmsVbpYjeJ+FBGewLuQSxMLUyrv5xxQoN0TB02aqAlX6ov+Rk7B4kdCqEBUpMnthPp3y3bhRYTPwYi54V/VrOBTBxw1vKwU9lTc9kwsWZkcv1xLQh37ouLOddz86eC0FRIHbYxrecytJLxPb5oGJXg2Pcr+mxBCp9GxC6WrD6faj58LcLeT6yliVSBsQIoBvpZ7MDVa+BVGfcNFQdZqwPCK2aKxInvQA4tzbRO31Yr1WrusI/UP7bGiMmBc0NWRsJ6JuS0eKx8Ywr/SPFEoTk20lIOhmjJmQangz69fUTyM1h4b/HdhGa3F/l4fe5/18="
+  },
+  "vault": {
+    "version": 2,
+    "kind": "authenticator-vault",
+    "kdf": {
+      "name": "PBKDF2",
+      "hash": "SHA-256",
+      "iterations": 600000,
+      "salt": "Sqloxo+jcFBuZJ3HxvVkpw=="
+    },
+    "cipher": {
+      "name": "AES-GCM",
+      "iv": "RPGbl7mll8uiS5b9"
+    },
+    "ciphertext": "rvcX1Lvx+sOO2EFhYPXC9Bi5cDo41RdNS8Md4dlHqVVQ70x0+0N3anoBNLwRgmsgjHmuD+bgXwdyqba4/jQJu2bDqe1akAXaBq874a9KkBL2nYzzbXIheSYRzmw2eOQISPX56C3drFyS4VvLq+Xr6IiXPJfgIaGUhdbpg936Rp026j+rcOekFvmmTt+0o4hzYaTvPtox+R7l4MBuA2Izz6JYGtNSrbW1BKV0I0P1Nxj7jK6uJu5DwAhni9maL618nuW+p1oYpB0iSt6AOJlZ3aEKmJxPA+qley2tSG7QycUQ3wG2X/Hw7s8GjZipkQyIfa+VT/nCPVyeovEJDf1qLEBJ4zctAOE+PV5pY4c4SPGDkka21OQgzJBaSD4WrT9gvSvL9p//4fVsjrot7s7W3/MfB9uMa+tDQPlSKjA0TkSPIYweCX8+YOWWCdNVPiP3rwE="
+  }
+}

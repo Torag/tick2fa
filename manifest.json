@@ -1,0 +1,38 @@
+{
+  "manifest_version": 3,
+  "name": "Tick2FA",
+  "short_name": "Tick2FA",
+  "version": "1.0.1",
+  "author": "Minhaj Ul Karim Torag",
+  "homepage_url": "https://github.com/torag/tick2fa",
+  "description": "Offline, encrypted two-factor codes. AES-256-GCM local vault, active-tab QR scan, and Google Authenticator import.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Tick2FA",
+    "default_popup": "src/popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "background": {
+    "service_worker": "src/background.js",
+    "type": "module"
+  },
+  "permissions": [
+    "storage",
+    "activeTab",
+    "clipboardWrite",
+    "alarms"
+  ],
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; connect-src 'none'; img-src 'self' data:;"
+  }
+}

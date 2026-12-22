@@ -319,7 +319,7 @@ function tryDecodeRegion(img, region, scale, options = {}) {
 /**
  * Decode a QR code string from a local Blob, File, or data:image/ URL.
  * @param {Blob | string} source
- * @param {{ context?: 'file' | 'tab' }} [options]
+ * @param {{ context?: 'file' | 'tab' | 'selection' }} [options] 'selection' is an area the user selected on the tab.
  * @returns {Promise<string>}
  */
 export async function decodeQrFromSource(source, { context = 'tab' } = {}) {
@@ -497,6 +497,12 @@ export async function decodeQrFromSource(source, { context = 'tab' } = {}) {
       }
       throw new Error(
         'No QR code found in this image. Make sure the QR code is clear, uncropped, and well-lit.'
+      );
+    }
+
+    if (context === 'selection') {
+      throw new Error(
+        'No QR code found in the selected area. Drag the box around the whole QR code, including its white border, or zoom in on the page.'
       );
     }
 

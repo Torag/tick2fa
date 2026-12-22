@@ -259,12 +259,27 @@
           </div>
 
           <div id="scanTabSection" class="scan-card hidden">
-            <p class="muted">Open a webpage displaying a 2FA TOTP QR code, then scan the active browser tab.</p>
-            <button type="button" id="scanTabQrBtn" class="btn btn-primary btn-full">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><rect x="7" y="7" width="10" height="10" rx="1"/></svg>
-              <span>Scan QR from Current Tab</span>
-            </button>
-            <p class="muted">Need Google Authenticator batch migration or backup files? Open Menu → Backup &amp; Restore.</p>
+            <div id="scanChoice" class="stack">
+              <p class="muted">Open the webpage that shows the 2FA QR code. Select just the QR code, or scan everything visible on the tab.</p>
+              <button type="button" id="snipQrBtn" class="btn btn-primary btn-full">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/></svg>
+                <span>Select QR Area</span>
+              </button>
+              <button type="button" id="scanTabQrBtn" class="btn btn-secondary btn-full">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><rect x="7" y="7" width="10" height="10" rx="1"/></svg>
+                <span>Scan Whole Tab</span>
+              </button>
+              <p class="muted">Need Google Authenticator batch migration or backup files? Open Menu → Backup &amp; Restore.</p>
+            </div>
+
+            <div id="snipPanel" class="snip-panel hidden">
+              <p id="snipHint" class="muted">Drag a box around the QR code, then click Scan Selection. Esc cancels.</p>
+              <canvas id="snipCanvas" class="snip-canvas" role="img" aria-label="Screenshot of the visible tab. Drag to select the QR code." aria-describedby="snipHint"></canvas>
+              <div class="snip-actions">
+                <button type="button" id="snipCancelBtn" class="btn btn-secondary">Cancel</button>
+                <button type="button" id="snipScanBtn" class="btn btn-primary" disabled>Scan Selection</button>
+              </div>
+            </div>
           </div>
 
           <form id="accountForm" class="stack">

@@ -4,6 +4,10 @@ All notable changes to Tick2FA (`tick2fa`) are documented in this file.
 
 ## [1.0.1] — 2026-12-22
 
+### Added
+
+- **Select QR Area:** in Add Account → Scan QR, drag a box around the QR code on a screenshot of the visible tab, like a snipping tool. Only the boxed area is decoded, so pages with several QR codes work. Releasing the mouse scans it; if nothing is found the screenshot stays so the box can be redrawn. The screenshot exists only inside the popup and is wiped on success, Cancel, Esc, tab switch, closing the sheet or lock. **Scan Whole Tab** still scans everything visible. No new permissions.
+
 ### Security review
 
 This was an internal review. Tick2FA is still **not independently audited**.

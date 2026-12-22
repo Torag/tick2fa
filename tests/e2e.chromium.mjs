@@ -78,6 +78,92 @@ test('Full Chromium E2E: isolation guards, popup core flows, backup.html single 
     await page.waitForVisible('#sheetError');
     assert.match(await page.text('#sheetError'), /Browser system pages cannot be captured/);
 
+    // Select QR Area: a fake screenshot holds two QR stand-ins (red at 100-400, blue at 800-1100 of 1200x700).
+    // A stand-in decoder reports whichever square fills the pixels it gets, so only the boxed square may be found.
+    const snipWidth = () => page.evaluate("document.querySelector('#snipCanvas').width");
+    const isSnipping = () => page.evaluate("document.documentElement.classList.contains('is-snipping')");
+    const imagePoint = (x, y) => ({ x: x / 1200, y: y / 700 });
+    await page.evaluate(`(() => {
+      const shot = document.createElement('canvas');
+      shot.width = 1200;
+      shot.height = 700;
+      const g = shot.getContext('2d');
+      g.fillStyle = '#ffffff'; g.fillRect(0, 0, 1200, 700);
+      g.fillStyle = '#ff0000'; g.fillRect(100, 200, 300, 300);
+      g.fillStyle = '#0000ff'; g.fillRect(800, 200, 300, 300);
+      const shotUrl = shot.toDataURL('image/png');
+      window.__snipReal = { query: chrome.tabs.query, capture: chrome.tabs.captureVisibleTab, jsQR: window.jsQR };
+      chrome.tabs.query = async () => [{ url: 'https://example.com/enable-2fa', windowId: 1 }];
+      chrome.tabs.captureVisibleTab = async () => shotUrl;
+      window.jsQR = (data) => {
+        let red = 0;
+        let blue = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i] > 200 && data[i + 1] < 60 && data[i + 2] < 60) red += 1;
+          else if (data[i + 2] > 200 && data[i] < 60 && data[i + 1] < 60) blue += 1;
+        }
+        if (red > 1000 && blue === 0) return { data: 'otpauth://totp/Red:alice%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=Red' };
+        if (blue > 1000 && red === 0) return { data: 'otpauth://totp/Blue:bob%40example.com?secret=GEZDGNBVGY3TQOJQ&issuer=Blue&period=60' };
+        return null;
+      };
+    })()`);
+
+    await page.click('#snipQrBtn');
+    await page.waitForVisible('#snipCanvas');
+    assert.equal(await isSnipping(), true, 'the popup widens while selecting');
+    assert.deepEqual(await page.evaluate("[document.querySelector('#snipCanvas').width, document.querySelector('#snipCanvas').height]"), [1200, 700]);
+    assert.equal(await page.isVisible('#scanTabQrBtn'), false);
+    assert.equal(await page.evaluate("document.querySelector('#snipScanBtn').disabled"), true, 'nothing to scan before a box is drawn');
+    // Box only the blue square; releasing the mouse scans it, like a snipping tool.
+    await page.drag('#snipCanvas', imagePoint(770, 170), imagePoint(1130, 530));
+    await page.waitForVisible('#accountForm');
+    assert.equal(await page.evaluate("document.querySelector('#accIssuer').value"), 'Blue');
+    assert.equal(await page.evaluate("document.querySelector('#accName').value"), 'bob@example.com');
+    assert.equal(await page.evaluate("document.querySelector('#accSecret').value"), 'GEZDGNBVGY3TQOJQ');
+    assert.equal(await page.evaluate("document.querySelector('#accPeriod').value"), '60');
+    assert.equal(await snipWidth(), 0, 'the screenshot is wiped after a successful scan');
+    assert.equal(await isSnipping(), false);
+
+    // At 125% UI scale: an empty box finds nothing and keeps the screenshot, then boxing the red square works.
+    await page.click('#tabScanQr');
+    await page.evaluate("(() => { const d = document.documentElement.dataset; d.snipPrevScale = d.scale || ''; d.scale = '125'; })()");
+    await page.click('#snipQrBtn');
+    await page.waitForVisible('#snipCanvas');
+    await page.drag('#snipCanvas', imagePoint(450, 100), imagePoint(750, 600));
+    await page.waitForVisible('#sheetError');
+    assert.match(await page.text('#sheetError'), /No QR code found in the selected area/);
+    assert.equal(await snipWidth(), 1200, 'a failed scan keeps the screenshot so the box can be redrawn');
+    await page.drag('#snipCanvas', imagePoint(70, 170), imagePoint(430, 530));
+    await page.waitForVisible('#accountForm');
+    assert.equal(await page.evaluate("document.querySelector('#accIssuer').value"), 'Red');
+    assert.equal(await page.evaluate("document.querySelector('#accSecret').value"), 'JBSWY3DPEHPK3PXP');
+    assert.equal(await page.evaluate("document.querySelector('#accPeriod').value"), '30');
+    await page.evaluate("(() => { const d = document.documentElement.dataset; d.scale = d.snipPrevScale; delete d.snipPrevScale; })()");
+
+    // Esc and Cancel end the selection but keep the sheet open; closing the sheet also wipes the screenshot.
+    await page.click('#tabScanQr');
+    await page.click('#snipQrBtn');
+    await page.waitForVisible('#snipCanvas');
+    await page.pressKey('Escape', 'Escape', 27);
+    await page.waitForVisible('#snipQrBtn');
+    assert.equal(await snipWidth(), 0, 'Esc wipes the screenshot');
+    assert.equal(await isSnipping(), false);
+    assert.equal(await page.isVisible('#accountModal'), true, 'Esc cancels the selection, not the sheet');
+    await page.click('#snipQrBtn');
+    await page.waitForVisible('#snipCanvas');
+    await page.click('#snipCancelBtn');
+    await page.waitForVisible('#snipQrBtn');
+    assert.equal(await snipWidth(), 0, 'Cancel wipes the screenshot');
+    await page.click('#snipQrBtn');
+    await page.waitForVisible('#snipCanvas');
+    await page.click('#accountModal .icon-btn[data-close-modal="accountModal"]');
+    await page.waitFor("document.querySelector('#accountModal').classList.contains('hidden')");
+    assert.equal(await snipWidth(), 0, 'closing the sheet wipes the screenshot');
+    assert.equal(await isSnipping(), false);
+    await page.evaluate('(() => { const r = window.__snipReal; chrome.tabs.query = r.query; chrome.tabs.captureVisibleTab = r.capture; window.jsQR = r.jsQR; delete window.__snipReal; })()');
+    await page.click('#emptyAddBtn');
+    await page.waitForVisible('#accountForm');
+
     await page.click('#tabManualAdd');
     await page.waitForVisible('#accIssuer');
 

@@ -1,5 +1,5 @@
 /**
- * Single-TOTP QR parser for popup "Scan QR from Current Tab".
+ * Single-TOTP QR parser for the popup's "Select QR Area" and "Scan Whole Tab".
  * Strictly accepts ONE otpauth://totp/... URI and blocks Google Authenticator
  * migration payloads, batch/file imports, and HOTP entries (those stay isolated
  * inside top-level backup.html).
@@ -112,13 +112,15 @@ export function parseSingleTotpQrUri(rawText) {
 }
 
 /**
- * Decode a single TOTP QR code from a captured active tab PNG data URL.
+ * Decode a single TOTP QR code from a captured active tab PNG data URL,
+ * or from an area of it that the user selected.
  * @param {string} dataUrl
+ * @param {{ context?: 'tab' | 'selection' }} [options]
  */
-export async function scanSingleTotpFromTabImage(dataUrl) {
+export async function scanSingleTotpFromTabImage(dataUrl, { context = 'tab' } = {}) {
   if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) {
     throw new Error('Tab capture returned an invalid image.');
   }
-  const rawQr = await decodeQrFromSource(dataUrl, { context: 'tab' });
+  const rawQr = await decodeQrFromSource(dataUrl, { context: context === 'selection' ? 'selection' : 'tab' });
   return parseSingleTotpQrUri(rawQr);
 }

@@ -554,6 +554,26 @@ textarea { resize: vertical; font-family: var(--font-mono); font-size: 11.5px; }
   border-radius: var(--r-md); padding: var(--sp-3);
   display: flex; flex-direction: column; gap: var(--sp-3);
 }
+/* Select QR Area: the screenshot is drawn on a canvas and the user drags a box on it.
+   While selecting, the popup widens to about 760x600 on screen (Chrome's popup limit is 800x600),
+   so each UI scale gets its own size. */
+.snip-panel { display: flex; flex-direction: column; gap: var(--sp-2); }
+.snip-canvas {
+  display: block; width: auto; height: auto; max-width: 100%; max-height: 350px;
+  margin: 0 auto; cursor: crosshair; touch-action: none; user-select: none;
+  background: var(--surface); outline: 1px solid var(--border); border-radius: 4px;
+}
+.snip-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+:root.is-snipping, :root.is-snipping body { width: 760px; height: 600px; max-height: 600px; }
+:root.is-snipping .sheet-panel { max-height: calc(100% - 8px); }
+:root[data-scale="85"].is-snipping, :root[data-scale="85"].is-snipping body { width: 894px; height: 705px; max-height: 705px; }
+:root[data-scale="85"].is-snipping .snip-canvas { max-height: 455px; }
+:root[data-scale="115"].is-snipping, :root[data-scale="115"].is-snipping body { width: 660px; height: 521px; max-height: 521px; }
+:root[data-scale="115"].is-snipping .snip-canvas { max-height: 270px; }
+:root[data-scale="125"].is-snipping, :root[data-scale="125"].is-snipping body { width: 608px; height: 480px; max-height: 480px; }
+:root[data-scale="125"].is-snipping .snip-canvas { max-height: 230px; }
+
 .drop-zone {
   display: flex; flex-direction: column; align-items: center; text-align: center;
   gap: 6px; padding: 20px 12px; border: 1.5px dashed var(--border-strong);

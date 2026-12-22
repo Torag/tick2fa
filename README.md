@@ -12,7 +12,7 @@ Tick2FA is a free, open-source Manifest V3 Chrome extension for TOTP two-factor 
 
 - **RFC 6238 TOTP (`src/totp.js`):** Supports `HMAC-SHA1`, `HMAC-SHA256`, and `HMAC-SHA512`, 6 or 8 digits, configurable periods, and offline clock calibration.
 - **Encrypted local vault (`src/crypto.js`, `src/background.js`):** Secrets are encrypted at rest with `AES-256-GCM` and `PBKDF2-HMAC-SHA256` (`600,000` iterations, random 16-byte salt, fresh 12-byte IV, authenticated header AAD).
-- **Add accounts cleanly (`src/popup/popup.js`, `src/totpQrScan.js`):** Manual Base32 entry or single-TOTP active-tab QR capture (`activeTab`).
+- **Add accounts cleanly (`src/popup/popup.js`, `src/totpQrScan.js`):** Manual Base32 entry or single-TOTP active-tab QR capture (`activeTab`): **Select QR Area** lets you drag a box around the QR code on a screenshot of the visible tab, shown inside the popup (`src/snipSelection.js`), or **Scan Whole Tab** scans everything visible. Only what the visible tab shows can be scanned, not the rest of the screen.
 - **Site-aware Smart Filter & Scale (`src/urlMatch.js`):** Lists accounts that match the active tab's hostname first, without host permissions or content scripts, and supports UI Scale (`85%`–`125%`). Tick2FA never types codes into web pages: you copy a code and paste it yourself.
 - **Isolated Backup & Import workspace (`backup.html`, `src/backup/backupEngine.js`, `src/backup/migration.js`):**
   - Import from Google Authenticator (`otpauth-migration://` QR screenshots, multi-QR batches, or pasted URIs), `otpauth://` URIs, or `.txt`/`.csv` files.

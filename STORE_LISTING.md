@@ -20,7 +20,7 @@
   CORE FEATURES
   • RFC 6238 TOTP codes (SHA-1, SHA-256, SHA-512, 6 or 8 digits, custom periods) with live countdown ring and click-to-copy. Codes are never typed into web pages.
   • Master-password vault encrypted on your device using AES-256-GCM and PBKDF2-HMAC-SHA256 (600,000 iterations, random 16-byte salt & 12-byte IV).
-  • Add accounts manually or scan a single TOTP QR code directly from the active browser tab.
+  • Add accounts manually or scan a single TOTP QR code from the active browser tab: drag a box around just the QR code, or scan everything visible.
   • Site-aware filtering surfaces matching accounts for your current tab without requesting host permissions or injecting page scripts.
   • Dedicated Backup & Restore page (full browser tab) supporting:
     - Versioned encrypted `.authbackup` backups with header authentication and anti-downgrade verification.
@@ -40,7 +40,7 @@
 ## 2. Permission Justifications (Chrome Web Store Developer Dashboard)
 
 - **`storage`:** Saves the user's AES-256-GCM encrypted TOTP vault and UI preferences in `chrome.storage.local`, and holds the unlocked session key strictly in browser memory via `chrome.storage.session`.
-- **`activeTab`:** Reads the active tab's hostname only when the popup is opened to prioritize matching 2FA codes, and captures a one-time screenshot of the visible tab only when the user clicks "Scan QR from Current Tab".
+- **`activeTab`:** Reads the active tab's hostname only when the popup is opened to prioritize matching 2FA codes, and captures a one-time screenshot of the visible tab only when the user clicks "Select QR Area" (the user then boxes the QR code inside the popup) or "Scan Whole Tab".
 - **`clipboardWrite`:** Writes a clicked TOTP code (or explicitly confirmed export text) to the system clipboard and erases the clipboard after the configured delay while Tick2FA is open, the next time it opens, or via Clear now.
 - **`alarms`:** Executes the configurable idle auto-lock, clipboard-clear deadline and undo-snapshot expiry alarms while the Manifest V3 service worker is inactive.
 - **No remote code:** Confirmed — `script-src 'self'`, `connect-src 'none'`, all scripts (`lib/jsqr.js`) bundled inside the ZIP.

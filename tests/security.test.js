@@ -636,3 +636,12 @@ test('F23: the backup page exposes no self-test global', () => {
   const source = fs.readFileSync('src/backup/backup.js', 'utf8');
   assert.doesNotMatch(source, /(?:globalThis|window)\.runBackupSelfTest/);
 });
+
+test('L2: a QR scanned in the popup must use whole-second periods from 5 to 300', () => {
+  const uri = (period) => `otpauth://totp/Acme:alice?secret=JBSWY3DPEHPK3PXP&issuer=Acme&period=${period}`;
+  assert.equal(parseSingleTotpQrUri(uri('45')).period, 45);
+  assert.equal(parseSingleTotpQrUri('otpauth://totp/Acme:alice?secret=JBSWY3DPEHPK3PXP').period, 30);
+  for (const bad of ['30.4', '29.6', '0x1E', '3e1', '4', '301', '']) {
+    assert.throws(() => parseSingleTotpQrUri(uri(bad)), /whole number from 5 to 300 seconds/, bad);
+  }
+});

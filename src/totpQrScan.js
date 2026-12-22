@@ -8,7 +8,7 @@
 import { normalizeIssuerAndName } from './accountUtils.js';
 import { isValidBase32, normalizeBase32 } from './base32.js';
 import { decodeQrFromSource } from './qrCore.js';
-import { normalizeAlgorithm } from './totp.js';
+import { normalizeAlgorithm, parsePeriodSeconds } from './totp.js';
 
 const MAX_SINGLE_TOTP_URI_LEN = 2048;
 
@@ -96,9 +96,9 @@ export function parseSingleTotpQrUri(rawText) {
   if (digitsRaw !== 6 && digitsRaw !== 8) {
     throw new Error(`Unsupported digit count (${queryParams.get('digits')}); expected 6 or 8.`);
   }
-  const periodRaw = queryParams.has('period') ? Number(queryParams.get('period')) : 30;
-  if (!Number.isFinite(periodRaw) || periodRaw < 5 || periodRaw > 300) {
-    throw new Error('Unsupported TOTP period; expected 5–300 seconds.');
+  const period = queryParams.has('period') ? parsePeriodSeconds(queryParams.get('period')) : 30;
+  if (period === null) {
+    throw new Error('Unsupported TOTP period; expected a whole number from 5 to 300 seconds.');
   }
 
   return {
@@ -107,7 +107,7 @@ export function parseSingleTotpQrUri(rawText) {
     secret,
     algorithm,
     digits: digitsRaw,
-    period: Math.round(periodRaw),
+    period,
   };
 }
 

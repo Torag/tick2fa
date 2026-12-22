@@ -28,6 +28,19 @@ export function normalizeAlgorithm(algorithm = 'SHA1') {
 }
 
 /**
+ * Read a TOTP period as whole seconds from 5 to 300, the range the vault accepts.
+ * Fractions (30.4) and other spellings (0x1E, 3e1) are refused instead of rounded.
+ * @param {string | number} raw
+ * @returns {number | null} null when the period is not allowed.
+ */
+export function parsePeriodSeconds(raw) {
+  const text = String(raw).trim();
+  if (!/^\d{1,3}$/.test(text)) return null;
+  const seconds = Number(text);
+  return seconds >= 5 && seconds <= 300 ? seconds : null;
+}
+
+/**
  * Encode an integer counter as an 8-byte big-endian buffer.
  * @param {number | bigint} counter
  * @returns {Uint8Array}

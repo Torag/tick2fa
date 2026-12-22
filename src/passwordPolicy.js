@@ -8,7 +8,7 @@ import { normalizePassword } from './crypto.js';
 export const MIN_MASTER_PASSWORD_LEN = 12;
 export const MAX_MASTER_PASSWORD_LEN = 256;
 
-export const COMMON_PASSWORDS = new Set([
+const COMMON_PASSWORDS = new Set([
   '123456789012', '1234567890123', '12345678901234', '000000000000',
   '111111111111', 'password1234', 'password12345', 'password123456',
   'qwertyuiop12', 'qwerty123456', 'abcdefghijkl', 'letmein12345',

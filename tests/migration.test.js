@@ -16,13 +16,9 @@ import {
 } from '../src/backup/migration.js';
 import { generateTOTP } from '../src/totp.js';
 
-// Known sample Google Authenticator migration URI:
-// Contains 2 accounts:
-// 1) "Example:alice@google.com", issuer "Example", secret "Hello!" (10 bytes -> JBSWY3DPEHPK3PXP)
-//    Wait: 10 bytes "Hello!\xde\xad\xbe\xef" -> let's test both a hand-crafted base64 protobuf AND encodeMigrationUri roundtrips.
-// Below is a standard real-world format sample:
-// otp_parameters #1: secret="12345678901234567890" (SHA1, 6 digits, TOTP), name="GitHub:octocat", issuer="GitHub"
-// otp_parameters #2: secret=10 bytes, name="HotpEntry", issuer="Legacy", type=HOTP (1), counter=42
+// Round-trips a Google Authenticator otpauth-migration:// payload with two synthetic accounts:
+// 1) "GitHub:octocat" (issuer GitHub), the RFC 6238 test secret "12345678901234567890", SHA1, 6 digits, TOTP
+// 2) "backup-token" (issuer LegacyBank), a 10-byte secret, SHA256, 8 digits, HOTP with counter 42 (imported as unsupported)
 test('Decode real protobuf MigrationPayload from otpauth-migration URI', async () => {
   const secret1 = new TextEncoder().encode('12345678901234567890');
   const secret2 = new Uint8Array([0x48, 0x65, 0x6c, 0x6c, 0x6f, 0x21, 0xde, 0xad, 0xbe, 0xef]);

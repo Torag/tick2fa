@@ -31,6 +31,8 @@ test('Full Chromium E2E: isolation guards, popup core flows, backup.html single 
   try {
     page = await browser.openPage('src/popup/popup.html', 360, 560);
     await page.waitForVisible('#setupView');
+    assert.match(await page.text('#masterPasswordAdvisory'), /cannot be recovered/);
+    if (process.env.E2E_SNIP_SHOTS) await page.screenshot(path.join(process.env.E2E_SNIP_SHOTS, 'setup-advisory.png'));
 
     // 1. Setup eye toggles & validation
     await page.fill('#setupPassword', 'abc');
@@ -680,7 +682,7 @@ test('Full Chromium E2E: isolation guards, popup core flows, backup.html single 
       if (panel === 'security') {
         await page.selectOption('#autoLockSelect', '15');
         await page.selectOption('#clipboardClearSelect', '60');
-        await page.click('#panel-security details.advanced-details summary');
+        await page.click('#panel-security details.advanced-details:not(#pinSetupDetails) summary');
         await page.fill('#newMasterPw', masterPw2);
         await page.fill('#newMasterPwConfirm', masterPw2);
         await page.click('#changePasswordForm button[type="submit"]');
@@ -703,6 +705,60 @@ test('Full Chromium E2E: isolation guards, popup core flows, backup.html single 
     await page.click('#unlockSubmitBtn');
     await page.waitForVisible('#mainView');
 
+    // PIN unlock: turning it on needs the master password; easy PINs are refused.
+    await page.click('#overflowMenuBtn');
+    await page.waitForVisible('#overflowMenu');
+    await page.click('#settingsBtn');
+    await page.waitForVisible('#settingsModal');
+    await page.click('[data-option-panel="security"]');
+    await page.waitForVisible('#panel-security');
+    assert.match(await page.text('#pinStatusText'), /^Off/);
+    assert.equal(await page.isVisible('#removePinBtn'), false);
+    await page.click('#pinSetupSummary');
+    await page.waitForVisible('#newPin');
+    assert.match(await page.text('#pinSetupForm'), /does not replace your master password/);
+    if (process.env.E2E_SNIP_SHOTS) await page.screenshot(path.join(process.env.E2E_SNIP_SHOTS, 'pin-settings.png'));
+    await page.fill('#newPin', '12345');
+    await page.fill('#newPinConfirm', '12345');
+    await page.click('#pinSetupForm button[type="submit"]');
+    await page.waitForVisible('#pinSetupError');
+    assert.match(await page.text('#pinSetupError'), /too easy/);
+    await page.fill('#newPin', '48273');
+    await page.fill('#newPinConfirm', '48273');
+    await page.click('#pinSetupForm button[type="submit"]');
+    await page.waitForVisible('#reauthModal');
+    await page.fill('#reauthPassword', masterPw2);
+    await page.click('#reauthSubmitBtn');
+    await page.waitFor("document.querySelector('#pinStatusText').textContent.startsWith('On.')");
+    assert.equal(await page.isVisible('#removePinBtn'), true);
+
+    // Locked: the PIN form shows; a wrong PIN counts down; the right one opens the vault.
+    await page.click('#settingsLockNowBtn');
+    await page.waitForVisible('#pinLockForm');
+    assert.equal(await page.isVisible('#lockForm'), false);
+    await page.fill('#unlockPin', '90817');
+    await page.click('#pinUnlockSubmitBtn');
+    await page.waitForVisible('#pinUnlockError');
+    assert.match(await page.text('#pinUnlockError'), /4 tries left/);
+    if (process.env.E2E_SNIP_SHOTS) await page.screenshot(path.join(process.env.E2E_SNIP_SHOTS, 'pin-lock.png'));
+    await page.fill('#unlockPin', '48273');
+    await page.click('#pinUnlockSubmitBtn');
+    await page.waitForVisible('#mainView');
+    assert.equal(await page.evaluate("document.querySelectorAll('#accountList .account-card').length"), 4);
+
+    // The master password stays one click away on the lock screen.
+    await page.click('#overflowMenuBtn');
+    await page.waitForVisible('#overflowMenu');
+    await page.click('#lockBtn');
+    await page.waitForVisible('#pinLockForm');
+    await page.click('#useMasterPasswordBtn');
+    await page.waitForVisible('#lockForm');
+    assert.equal(await page.isVisible('#pinLockForm'), false);
+    assert.equal(await page.isVisible('#usePinBtn'), true);
+    await page.fill('#unlockPassword', masterPw2);
+    await page.click('#unlockSubmitBtn');
+    await page.waitForVisible('#mainView');
+
     // Verify chrome.storage.local contains ONLY encrypted vault & zero plaintext secrets
     const localDump = await backupPage.evaluate(
       'new Promise(r => chrome.storage.local.get(null, r))'
@@ -711,6 +767,8 @@ test('Full Chromium E2E: isolation guards, popup core flows, backup.html single 
     assert.equal(localDump.vault.cipher.name, 'AES-GCM');
     assert.equal(localDump.vault.kdf.iterations, 600_000);
     assert.equal(JSON.stringify(localDump).includes('JBSWY3DPEHPK3PXP'), false);
+    assert.equal(localDump.pinRecord.cipher.name, 'AES-GCM', 'the PIN record is encrypted under the vault key');
+    assert.doesNotMatch(JSON.stringify(localDump), /"kty"|48273|authenticator-pin-unlock/, 'no key, PIN or PIN envelope on disk');
 
     // Zero console errors, uncaught exceptions, or external network requests
     assert.deepEqual(page.pageExceptions, [], `Popup exceptions: ${page.pageExceptions.join('; ')}`);
@@ -732,6 +790,10 @@ test('Full Chromium E2E: isolation guards, popup core flows, backup.html single 
     });
     page = await browser.openPage('src/popup/popup.html', 360, 560);
     await page.waitForVisible('#lockView');
+    // After a browser restart the PIN cannot unlock: the master password is needed once.
+    assert.equal(await page.isVisible('#pinLockForm'), false);
+    assert.equal(await page.isVisible('#usePinBtn'), false);
+    assert.match(await page.text('#lockSubtitle'), /master password/);
     await page.fill('#unlockPassword', masterPw2);
     await page.click('#unlockSubmitBtn');
     await page.waitForVisible('#mainView');

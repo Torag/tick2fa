@@ -134,6 +134,8 @@
           </div>
         </div>
 
+        <p class="inline-alert inline-alert-warn" id="masterPasswordAdvisory"><strong>Keep your master password safe.</strong> Write it down and keep it somewhere secure, or save it in a password manager. It cannot be recovered or reset: if you forget it, your accounts are lost unless you have a backup.</p>
+
         <p id="setupError" class="inline-alert inline-alert-danger hidden" role="alert"></p>
         <button type="submit" class="btn btn-primary btn-lg btn-full">Create Encrypted Vault</button>
       </form>
@@ -155,8 +157,18 @@
           </svg>
         </div>
         <h2 id="lockHeading">Vault Locked</h2>
-        <p class="muted">Enter your master password to view your 2FA codes.</p>
+        <p id="lockSubtitle" class="muted">Enter your master password to view your 2FA codes.</p>
       </div>
+
+      <form id="pinLockForm" class="auth-card stack hidden">
+        <div class="field">
+          <label for="unlockPin">PIN</label>
+          <input id="unlockPin" type="password" inputmode="numeric" pattern="[0-9]*" minlength="5" maxlength="8" autocomplete="off" required placeholder="Enter your PIN" />
+        </div>
+        <p id="pinUnlockError" class="inline-alert inline-alert-danger hidden" role="alert"></p>
+        <button type="submit" class="btn btn-primary btn-lg btn-full" id="pinUnlockSubmitBtn">Unlock with PIN</button>
+        <button type="button" id="useMasterPasswordBtn" class="link-btn">Use master password instead</button>
+      </form>
 
       <form id="lockForm" class="auth-card stack">
         <div class="field">
@@ -171,6 +183,7 @@
 
         <p id="unlockError" class="inline-alert inline-alert-danger hidden" role="alert"></p>
         <button type="submit" class="btn btn-primary btn-lg btn-full" id="unlockSubmitBtn">Unlock</button>
+        <button type="button" id="usePinBtn" class="link-btn hidden">Use PIN instead</button>
       </form>
 
       <div class="auth-footer">
@@ -442,6 +455,29 @@
                   <option value="0">Do not auto-clear</option>
                 </select>
                 <span class="muted">Runs while the popup or Backup tab is open. If you close it first, the clipboard is cleared the next time you open Tick2FA. Anything else you copied in the meantime is cleared too.</span>
+              </div>
+
+              <div class="field" id="pinSettings">
+                <label>PIN unlock</label>
+                <span id="pinStatusText" class="muted">Off. You unlock with your master password only.</span>
+                <details class="advanced-details" id="pinSetupDetails">
+                  <summary id="pinSetupSummary">Set up PIN</summary>
+                  <form id="pinSetupForm" class="stack-sm mt-sm">
+                    <p class="inline-alert inline-alert-warn"><strong>The PIN does not replace your master password. Keep it safe.</strong> The PIN is for quick daily unlocking. You still need the master password after Chrome restarts or updates, after 5 wrong PINs, and to reveal secrets, delete accounts, export or change security settings.</p>
+                    <div class="field">
+                      <label for="newPin">New PIN (5 to 8 digits)</label>
+                      <input id="newPin" type="password" inputmode="numeric" pattern="[0-9]*" minlength="5" maxlength="8" autocomplete="off" required placeholder="e.g. 5 digits" />
+                    </div>
+                    <div class="field">
+                      <label for="newPinConfirm">Confirm PIN</label>
+                      <input id="newPinConfirm" type="password" inputmode="numeric" pattern="[0-9]*" minlength="5" maxlength="8" autocomplete="off" required placeholder="Re-enter PIN" />
+                    </div>
+                    <p class="muted">Avoid easy PINs such as 12345 or 11111. Your master password is asked for to turn the PIN on.</p>
+                    <p id="pinSetupError" class="inline-alert inline-alert-danger hidden" role="alert"></p>
+                    <button type="submit" class="btn btn-secondary btn-sm">Save PIN</button>
+                  </form>
+                </details>
+                <button type="button" id="removePinBtn" class="btn btn-ghost btn-sm hidden">Remove PIN</button>
               </div>
 
               <details class="advanced-details">

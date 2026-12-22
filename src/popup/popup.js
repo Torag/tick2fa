@@ -1,6 +1,6 @@
 import { hasMixedScripts } from '../accountUtils.js';
 import { eraseClipboard } from '../clipboard.js';
-import { MIN_MASTER_PASSWORD_LEN, newMasterPasswordError } from '../passwordPolicy.js';
+import { MIN_MASTER_PASSWORD_LEN, newMasterPasswordError, pinError } from '../passwordPolicy.js';
 import { isValidBase32, normalizeBase32 } from '../base32.js';
 import { getTotpWindow, normalizeAlgorithm } from '../totp.js';
 import { scanSingleTotpFromTabImage } from '../totpQrScan.js';
@@ -19,7 +19,7 @@ import {
 const RING_R = 11;
 const RING_C = 2 * Math.PI * RING_R;
 const AUTO_MASK_MS = 3_000;
-const EXPECTED_WORKER_VERSION = 3;
+const EXPECTED_WORKER_VERSION = 4;
 
 const DEFAULT_SETTINGS = {
   autoLockMinutes: 5,
@@ -58,6 +58,7 @@ const OPTION_TITLES = {
 const state = {
   initialized: false,
   locked: true,
+  pin: { set: false, ready: false, attemptsLeft: 0 },
   settings: { ...DEFAULT_SETTINGS },
   accounts: [],
   searchQuery: '',
@@ -401,10 +402,41 @@ function lockLocally() {
   state.autoMaskedIds.clear();
   state.lastRenderKeys.clear();
   el('accountList').textContent = '';
+  showLockView();
+  // The PIN may have been removed or used up meanwhile, so ask the worker which form to show.
+  sendMsg({ type: 'VAULT_STATUS' })
+    .then((status) => { if (state.locked && status?.pin) { state.pin = status.pin; showLockView(); } })
+    .catch(() => {});
+}
+
+/** Show the lock screen with the PIN form when a PIN can unlock now, else the master password form. */
+function showLockView({ preferPassword = false } = {}) {
+  const usePin = Boolean(state.pin?.ready) && !preferPassword;
   el('unlockPassword').value = '';
+  el('unlockPin').value = '';
   el('unlockError').classList.add('hidden');
+  el('pinUnlockError').classList.add('hidden');
+  el('pinLockForm').classList.toggle('hidden', !usePin);
+  el('lockForm').classList.toggle('hidden', usePin);
+  el('usePinBtn').classList.toggle('hidden', usePin || !state.pin?.ready);
+  el('lockSubtitle').textContent = usePin
+    ? 'Enter your PIN to view your 2FA codes.'
+    : 'Enter your master password to view your 2FA codes.';
   showView('lock');
-  setTimeout(() => el('unlockPassword').focus(), 20);
+  setTimeout(() => el(usePin ? 'unlockPin' : 'unlockPassword').focus(), 20);
+}
+
+function renderPinSettings() {
+  const pin = state.pin || {};
+  let text = 'Off. You unlock with your master password only.';
+  if (pin.set && pin.ready) text = 'On. Use your PIN to unlock until Chrome closes.';
+  else if (pin.set) text = 'On, but your next unlock needs the master password (Chrome restarted or too many wrong PINs). The PIN works again after that.';
+  el('pinStatusText').textContent = text;
+  el('pinSetupSummary').textContent = pin.set ? 'Change PIN' : 'Set up PIN';
+  el('removePinBtn').classList.toggle('hidden', !pin.set);
+  el('newPin').value = '';
+  el('newPinConfirm').value = '';
+  el('pinSetupError').classList.add('hidden');
 }
 
 /* ---------------- URL Filter & Account List ---------------- */
@@ -1348,6 +1380,7 @@ async function openOptionPanel(key) {
     el('clipboardClearSelect').value = String(state.settings.clipboardClearSeconds ?? 30);
     el('newMasterPw').value = '';
     el('newMasterPwConfirm').value = '';
+    renderPinSettings();
   } else if (key === 'clock') {
     updateClockPreview();
     state.clockTimerId = setInterval(updateClockPreview, 500);
@@ -1553,6 +1586,8 @@ function wireEvents() {
         err.textContent = res?.error || 'Incorrect master password.';
         err.classList.remove('hidden'); triggerShake(el('lockForm')); pwInput.focus(); return;
       }
+      // The master password re-arms a PIN that Chrome restarting or wrong guesses had turned off.
+      if (state.pin?.set) state.pin = { ...state.pin, ready: true, attemptsLeft: 5 };
       state.locked = false; state.accounts = res.accounts || [];
       state.currentCodes.clear();
       await refreshActiveTabHost(); showView('main'); renderAccountList(); startTotpTicker();
@@ -1562,6 +1597,88 @@ function wireEvents() {
     } finally {
       el('loadingSkeleton').classList.add('hidden');
       btn.disabled = false; btn.textContent = (I18N[state.settings.language] || I18N.en).unlock;
+    }
+  });
+
+  el('pinLockForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const pinInput = el('unlockPin');
+    const pin = pinInput.value;
+    pinInput.value = '';
+    const err = el('pinUnlockError');
+    const btn = el('pinUnlockSubmitBtn');
+    err.classList.add('hidden'); btn.disabled = true;
+    el('loadingSkeleton').classList.remove('hidden');
+    try {
+      const res = await sendMsg({ type: 'VAULT_PIN_UNLOCK', pin });
+      if (!res?.ok) {
+        if (res?.pinUnavailable) {
+          state.pin = { ...state.pin, ready: false, attemptsLeft: 0 };
+          showLockView();
+          el('unlockError').textContent = res.error || 'Unlock with your master password.';
+          el('unlockError').classList.remove('hidden');
+          return;
+        }
+        state.pin = { ...state.pin, attemptsLeft: res?.pinAttemptsLeft ?? state.pin.attemptsLeft };
+        err.textContent = res?.error || 'Wrong PIN.';
+        err.classList.remove('hidden'); triggerShake(el('pinLockForm')); pinInput.focus(); return;
+      }
+      state.locked = false; state.accounts = res.accounts || [];
+      state.currentCodes.clear();
+      await refreshActiveTabHost(); showView('main'); renderAccountList(); startTotpTicker();
+    } catch (e2) {
+      err.textContent = e2?.message || 'Unlock failed.';
+      err.classList.remove('hidden');
+    } finally {
+      el('loadingSkeleton').classList.add('hidden');
+      btn.disabled = false;
+    }
+  });
+  el('useMasterPasswordBtn').addEventListener('click', () => showLockView({ preferPassword: true }));
+  el('usePinBtn').addEventListener('click', () => showLockView());
+
+  el('pinSetupForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const err = el('pinSetupError');
+    err.classList.add('hidden');
+    const pin = el('newPin').value;
+    const confirmPin = el('newPinConfirm').value;
+    const showErr = (msg) => { err.textContent = msg; err.classList.remove('hidden'); };
+    if (pin !== confirmPin) { showErr('The PINs do not match.'); return; }
+    const invalid = pinError(pin);
+    if (invalid) { showErr(invalid); return; }
+    try {
+      const { verified, result } = await runWithMasterPassword(
+        { reason: 'Verify your master password to turn on PIN unlock.', fresh: true },
+        async (pw) => sendMsg({ type: 'VAULT_SET_PIN', pin, password: pw })
+      );
+      if (!verified) return;
+      if (!result?.ok) {
+        if (result?.locked) { lockLocally(); return; }
+        showErr(result?.error || 'Could not save the PIN.'); return;
+      }
+      state.pin = result.pin || { set: true, ready: true, attemptsLeft: 5 };
+      renderPinSettings();
+      el('pinSetupDetails').open = false;
+      showToast('PIN saved. Keep your master password safe: you still need it.');
+    } catch (e2) {
+      showErr(e2?.message || 'Could not save the PIN.');
+    } finally {
+      el('newPin').value = '';
+      el('newPinConfirm').value = '';
+    }
+  });
+
+  el('removePinBtn').addEventListener('click', async () => {
+    try {
+      if (!(await askConfirm({ title: 'Remove PIN?', message: 'You will unlock with your master password only.', okLabel: 'Remove PIN' }))) return;
+      const res = await sendMsg({ type: 'VAULT_REMOVE_PIN' });
+      if (!res?.ok) { showToast(res?.error || 'Could not remove the PIN'); return; }
+      state.pin = res.pin || { set: false, ready: false, attemptsLeft: 0 };
+      renderPinSettings();
+      showToast('PIN removed');
+    } catch (e2) {
+      showToast(e2?.message || 'Could not remove the PIN');
     }
   });
 
@@ -1917,6 +2034,7 @@ async function init() {
   }
   state.initialized = Boolean(status.initialized);
   state.locked = Boolean(status.locked);
+  state.pin = { set: false, ready: false, attemptsLeft: 0, ...(status.pin || {}) };
   state.settings = { ...DEFAULT_SETTINGS, ...(status.settings || {}) };
   applyTheme(state.settings.theme);
   applyScale(state.settings.uiScale);
@@ -1930,7 +2048,7 @@ async function init() {
   }
 
   if (!state.initialized) { showView('setup'); setTimeout(() => el('setupPassword').focus(), 20); return; }
-  if (state.locked) { showView('lock'); setTimeout(() => el('unlockPassword').focus(), 20); return; }
+  if (state.locked) { showLockView(); return; }
 
   el('loadingSkeleton').classList.remove('hidden');
   const accRes = await sendMsg({ type: 'VAULT_GET_ACCOUNTS' });

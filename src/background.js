@@ -18,8 +18,11 @@ import { MAX_ISSUER_LEN, MAX_NAME_LEN, accountDedupeKey, sanitizeLabel } from '.
 import { isValidBase32, normalizeBase32 } from './base32.js';
 import {
   DEFAULT_KDF_ITERATIONS,
+  SALT_BYTES,
+  bytesToBase64,
   decryptWithKey,
   decryptWithPassword,
+  deriveMasterKey,
   encryptWithKey,
   encryptWithPassword,
   exportSessionKey,
@@ -27,8 +30,9 @@ import {
   normalizePassword,
   sha256Hex,
   stripDangerousKeys,
+  zeroBytes,
 } from './crypto.js';
-import { MAX_MASTER_PASSWORD_LEN, newMasterPasswordError } from './passwordPolicy.js';
+import { MAX_MASTER_PASSWORD_LEN, newMasterPasswordError, pinError } from './passwordPolicy.js';
 import { generateTOTP, getTotpWindow, normalizeAlgorithm } from './totp.js';
 
 const DEFAULT_SETTINGS = {
@@ -62,7 +66,13 @@ const AUTO_LOCK_ALARM = 'vaultAutoLock';
 const CLIPBOARD_CLEAR_ALARM = 'clipboardAutoClear';
 const SNAPSHOT_EXPIRY_ALARM = 'undoSnapshotExpiry';
 const SNAPSHOT_TTL_MS = 10 * 60_000;
-const WORKER_API_VERSION = 3;
+// PIN unlock (see PIN_UNLOCK below). pinRecord in local storage is encrypted under the vault key, so it is
+// useless without the master password. pinUnlock in session storage holds the session key encrypted
+// under the PIN and disappears when Chrome closes, after PIN_ATTEMPTS wrong PINs, or on password change.
+const PIN_KIND = 'authenticator-pin';
+const PIN_UNLOCK_KIND = 'authenticator-pin-unlock';
+const PIN_ATTEMPTS = 5;
+const WORKER_API_VERSION = 4;
 
 let cachedKey = null;
 let cachedKdfMeta = null;
@@ -365,7 +375,17 @@ async function verifyFreshReauth(message, passwordField = 'password') {
   return { ok: true, result: res };
 }
 
-async function clearSessionKey() {
+async function forgetPin() {
+  await chrome.storage.session.remove('pinUnlock');
+  await chrome.storage.local.remove('pinRecord');
+}
+
+/**
+ * Lock the vault. A PIN set up earlier keeps working for the rest of this browser session
+ * unless forgetPin is true (master password changed or vault reset).
+ */
+async function clearSessionKey({ forgetPin: dropPin = false } = {}) {
+  if (dropPin) await forgetPin();
   cachedKey = null;
   cachedKdfMeta = null;
   recentVerifiedAt = 0;
@@ -453,7 +473,11 @@ async function restoreSessionKeyIfValid() {
 }
 
 async function setSessionKey(extractableKey, kdfMeta) {
-  let jwk = await exportSessionKey(extractableKey);
+  return setSessionKeyFromJwk(await exportSessionKey(extractableKey), kdfMeta);
+}
+
+async function setSessionKeyFromJwk(sessionJwk, kdfMeta) {
+  let jwk = sessionJwk;
   try {
     // Re-import immediately as non-extractable for in-worker use.
     cachedKey = await importSessionKey(jwk);
@@ -557,6 +581,49 @@ async function saveEncryptedAccounts(accounts) {
   return sanitized;
 }
 
+/* ---------------- PIN unlock ---------------- */
+
+async function pinStatus() {
+  const { pinRecord } = await chrome.storage.local.get('pinRecord');
+  const { pinUnlock } = await chrome.storage.session.get('pinUnlock');
+  const attemptsLeft = Number(pinUnlock?.attemptsLeft || 0);
+  return {
+    set: Boolean(pinRecord),
+    ready: Boolean(pinRecord && pinUnlock?.envelope && attemptsLeft > 0),
+    attemptsLeft: pinRecord && pinUnlock?.envelope ? attemptsLeft : 0,
+  };
+}
+
+/**
+ * After a master-password unlock (or PIN setup), encrypt the session key under the PIN-derived key so the
+ * PIN can reopen the vault until Chrome closes. A pinRecord that no longer opens with this vault key is dropped.
+ */
+async function refreshPinUnlock() {
+  const { pinRecord } = await chrome.storage.local.get('pinRecord');
+  if (!pinRecord) {
+    await chrome.storage.session.remove('pinUnlock');
+    return;
+  }
+  const { sessionKeyJwk } = await chrome.storage.session.get('sessionKeyJwk');
+  if (!cachedKey || !cachedKdfMeta || !sessionKeyJwk) return;
+  let record = null;
+  try {
+    record = await decryptWithKey(pinRecord, cachedKey, { expectedKind: PIN_KIND });
+    const pinKey = await importSessionKey(record.pinKeyJwk);
+    const envelope = await encryptWithKey(
+      { jwk: sessionKeyJwk, kdfMeta: cachedKdfMeta },
+      pinKey,
+      { saltBase64: record.saltBase64, iterations: record.iterations, kind: PIN_UNLOCK_KIND }
+    );
+    await chrome.storage.session.set({ pinUnlock: { envelope, attemptsLeft: PIN_ATTEMPTS } });
+  } catch {
+    await forgetPin();
+  } finally {
+    if (record?.pinKeyJwk && typeof record.pinKeyJwk === 'object') record.pinKeyJwk.k = '';
+    if (sessionKeyJwk && typeof sessionKeyJwk === 'object') sessionKeyJwk.k = '';
+  }
+}
+
 function isTrustedSender(sender) {
   if (!sender || sender.id !== chrome.runtime.id) {
     return false;
@@ -619,6 +686,7 @@ async function handleMessage(rawMessage, sender = null) {
         initialized: Boolean(vault),
         locked: Boolean(vault) && !unlocked,
         settings,
+        pin: await pinStatus(),
         clipboardClearDeadline: clipboardClearDeadline || null,
         clipboardNeedsClear,
       };
@@ -663,6 +731,7 @@ async function handleMessage(rawMessage, sender = null) {
       }
       await setSessionKey(verified.key, verified.kdfMeta);
       verified.key = null;
+      await refreshPinUnlock();
       const rawAccounts = Array.isArray(verified.data?.accounts)
         ? verified.data.accounts
         : [];
@@ -677,6 +746,88 @@ async function handleMessage(rawMessage, sender = null) {
         ok: true,
         accounts: await toPublicAccounts(accounts),
       };
+    }
+
+    case 'VAULT_SET_PIN': {
+      const vault = await getVaultEnvelope();
+      if (!vault) return { ok: false, error: 'Vault is not initialized.' };
+      const valid = await touchActivity();
+      if (!valid || !cachedKey || !cachedKdfMeta) {
+        return { ok: false, locked: true, error: 'Vault is locked.' };
+      }
+      const pin = typeof message.pin === 'string' ? message.pin : '';
+      const invalid = pinError(pin);
+      if (invalid) return { ok: false, error: invalid };
+      // Turning on a shortcut to the vault always needs the master password.
+      const auth = await verifyFreshReauth(message, 'password');
+      if (!auth.ok) return auth;
+
+      const salt = crypto.getRandomValues(new Uint8Array(SALT_BYTES));
+      let pinKeyJwk = null;
+      try {
+        const pinKey = await deriveMasterKey(pin, salt, DEFAULT_KDF_ITERATIONS, true);
+        pinKeyJwk = await exportSessionKey(pinKey);
+        const pinRecord = await encryptWithKey(
+          { pinKeyJwk, saltBase64: bytesToBase64(salt), iterations: DEFAULT_KDF_ITERATIONS },
+          cachedKey,
+          { ...cachedKdfMeta, kind: PIN_KIND }
+        );
+        await chrome.storage.local.set({ pinRecord });
+      } finally {
+        zeroBytes(salt);
+        if (pinKeyJwk) pinKeyJwk.k = '';
+      }
+      await refreshPinUnlock();
+      return { ok: true, pin: await pinStatus() };
+    }
+
+    case 'VAULT_REMOVE_PIN': {
+      // Removing the PIN only takes a shortcut away, so it needs no password.
+      await forgetPin();
+      return { ok: true, pin: await pinStatus() };
+    }
+
+    case 'VAULT_PIN_UNLOCK': {
+      const vault = await getVaultEnvelope();
+      if (!vault) return { ok: false, error: 'Vault is not initialized.' };
+      const { pinRecord } = await chrome.storage.local.get('pinRecord');
+      const { pinUnlock } = await chrome.storage.session.get('pinUnlock');
+      if (!pinRecord || !pinUnlock?.envelope || !(Number(pinUnlock.attemptsLeft) > 0)) {
+        await chrome.storage.session.remove('pinUnlock');
+        return { ok: false, pinUnavailable: true, error: 'Unlock with your master password.' };
+      }
+      // Count the attempt before checking it, so stopping the worker mid-check gives no free tries.
+      const attemptsLeft = Number(pinUnlock.attemptsLeft) - 1;
+      if (attemptsLeft > 0) {
+        await chrome.storage.session.set({ pinUnlock: { envelope: pinUnlock.envelope, attemptsLeft } });
+      } else {
+        await chrome.storage.session.remove('pinUnlock');
+      }
+      const pin = typeof message.pin === 'string' ? message.pin : '';
+      let opened = null;
+      try {
+        if (!/^\d{5,8}$/.test(pin)) throw new Error('bad PIN');
+        opened = await decryptWithPassword(pinUnlock.envelope, pin, { expectedKind: PIN_UNLOCK_KIND });
+        const key = await importSessionKey(opened.data.jwk);
+        // The key must open this vault, not just decrypt.
+        const data = await decryptWithKey(vault, key, { expectedKind: VAULT_KIND });
+        await setSessionKeyFromJwk(opened.data.jwk, opened.data.kdfMeta);
+        // A PIN unlock never counts as a fresh master-password check (recentVerifiedAt stays unset).
+        await chrome.storage.session.set({ pinUnlock: { envelope: pinUnlock.envelope, attemptsLeft: PIN_ATTEMPTS } });
+        const rawAccounts = Array.isArray(data?.accounts) ? data.accounts : [];
+        return { ok: true, accounts: await toPublicAccounts(rawAccounts.map(sanitizeAccountRecord)) };
+      } catch {
+        if (attemptsLeft > 0) {
+          return {
+            ok: false,
+            pinAttemptsLeft: attemptsLeft,
+            error: `Wrong PIN. ${attemptsLeft} ${attemptsLeft === 1 ? 'try' : 'tries'} left before the master password is needed.`,
+          };
+        }
+        return { ok: false, pinUnavailable: true, error: 'Too many wrong PINs. Unlock with your master password.' };
+      } finally {
+        if (opened?.data?.jwk && typeof opened.data.jwk === 'object') opened.data.jwk.k = '';
+      }
     }
 
     case 'VAULT_CHECK_REAUTH': {
@@ -1112,8 +1263,9 @@ async function handleMessage(rawMessage, sender = null) {
       await chrome.storage.local.remove('vaultNext');
 
       // Invalidate session immediately on password change so new password is required.
-      // This also removes any undo snapshot, which was encrypted under the old password.
-      await clearSessionKey();
+      // This also removes any undo snapshot, which was encrypted under the old password,
+      // and the PIN, whose record was encrypted under the old vault key.
+      await clearSessionKey({ forgetPin: true });
       await clearAuthFailures('authThrottle');
       return { ok: true, locked: true };
     }
@@ -1130,12 +1282,13 @@ async function handleMessage(rawMessage, sender = null) {
         const auth = await verifyFreshReauth(message, 'password');
         if (!auth.ok) return auth;
       }
-      await clearSessionKey();
+      await clearSessionKey({ forgetPin: true });
       await clearAuthFailures('authThrottle');
       await chrome.storage.local.remove([
         'vault',
         'vaultNext',
         'preRestoreSnapshot',
+        'pinRecord',
       ]);
       await chrome.storage.local.set({ settings: { ...DEFAULT_SETTINGS } });
       return { ok: true };

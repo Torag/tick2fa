@@ -7,6 +7,8 @@ All notable changes to Tick2FA (`tick2fa`) are documented in this file.
 ### Added
 
 - **Select QR Area:** in Add Account → Scan QR, drag a box around the QR code on a screenshot of the visible tab, like a snipping tool. Only the boxed area is decoded, so pages with several QR codes work. Releasing the mouse scans it; if nothing is found the screenshot stays so the box can be redrawn. The screenshot exists only inside the popup and is wiped on success, Cancel, Esc, tab switch, closing the sheet or lock. **Scan Whole Tab** still scans everything visible. No new permissions.
+- **PIN unlock (optional, off by default):** in Settings → Security, set a 5 to 8 digit PIN for quick daily unlocking. Setting it needs the master password, and easy PINs (`12345`, `11111`, `12121`) are refused. The PIN works only after the master password has unlocked the vault once since Chrome started, and stops after 5 wrong PINs; the master password then re-arms it. It never replaces the master password: revealing secrets, deleting, exporting, changing the password and other sensitive actions still ask for it. Changing the master password or resetting the vault removes the PIN. Nothing that opens with the PIN alone is written to disk. With a PIN on, locking leaves the vault key in browser memory, encrypted with the PIN, until Chrome closes. A 5-digit PIN has only 100,000 possibilities, so malware that can read Chrome's memory could guess it quickly; the 5-try limit only stops guessing through Tick2FA itself.
+- **Master password advice:** creating a vault and setting a PIN now explain that the master password cannot be recovered and should be kept somewhere safe. The master password still needs 12 characters.
 
 ### Security review
 

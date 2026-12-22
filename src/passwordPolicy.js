@@ -107,3 +107,31 @@ export function newMasterPasswordError(password) {
   }
   return commonPasswordReason(pw);
 }
+
+/** A PIN for quick unlocking: 5 to 8 digits. It never replaces the master password. */
+export const MIN_PIN_LEN = 5;
+export const MAX_PIN_LEN = 8;
+
+/**
+ * @param {string} pin
+ * @returns {string | null} Why the PIN is refused, or null when it is accepted.
+ */
+export function pinError(pin) {
+  if (typeof pin !== 'string' || !/^\d+$/.test(pin) || pin.length < MIN_PIN_LEN || pin.length > MAX_PIN_LEN) {
+    return `PIN must be ${MIN_PIN_LEN} to ${MAX_PIN_LEN} digits.`;
+  }
+  const d = [...pin].map(Number);
+  // 11111, 12121 and 123123: a pattern of one to three digits repeated.
+  for (let period = 1; period <= 3; period += 1) {
+    if (pin.length > period && d.every((digit, i) => i < period || digit === d[i - period])) {
+      return 'PIN is too easy to guess: avoid repeated digits or patterns.';
+    }
+  }
+  // 12345, 54321, 89012: each digit one up or one down from the last.
+  for (const step of [1, 9]) {
+    if (d.every((digit, i) => i === 0 || digit === (d[i - 1] + step) % 10)) {
+      return 'PIN is too easy to guess: avoid counting up or down.';
+    }
+  }
+  return null;
+}

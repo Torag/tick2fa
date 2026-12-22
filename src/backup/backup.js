@@ -49,7 +49,7 @@ import {
 } from './migration.js';
 import { decodeQrFromImage } from './qr.js';
 
-const EXPECTED_WORKER_VERSION = 3;
+const EXPECTED_WORKER_VERSION = 4;
 const BLOB_REVOKE_DELAY_MS = 10_000;
 const BRUTE_FORCE_FREE_ATTEMPTS = 3;
 const BRUTE_FORCE_MAX_DELAY_MS = 60_000;

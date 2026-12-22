@@ -231,3 +231,18 @@ test('A PIN record that no longer matches the vault is dropped at the next unloc
   assert.equal(v.localStore.has('pinRecord'), false);
   assert.equal((await v.send({ type: 'VAULT_STATUS' })).pin.set, false);
 });
+
+test('After idle auto-lock, the PIN reopens the vault and it stays open', async () => {
+  const v = await vaultWithPin();
+  // The 5-minute default idle timeout passed with no activity.
+  v.sessionStore.set('lastActivityAt', Date.now() - 6 * 60_000);
+  await v.restartWorker();
+  const status = await v.send({ type: 'VAULT_STATUS' });
+  assert.equal(status.locked, true);
+  assert.deepEqual(status.pin, { set: true, ready: true, attemptsLeft: 5 });
+  const opened = await v.send({ type: 'VAULT_PIN_UNLOCK', pin: PIN });
+  assert.equal(opened.ok, true, opened.error);
+  const after = await v.send({ type: 'VAULT_STATUS' });
+  assert.equal(after.locked, false, 'a PIN unlock restarts the idle timer');
+  assert.match((await v.send({ type: 'VAULT_GET_CODES' })).codes['acc-1'].code, /^\d{6}$/);
+});

@@ -39,6 +39,7 @@ These are response targets for a maintainer-run open-source project, not guarant
 - Backup and restore (`backup.html`), including malformed, tampered, or KDF-downgraded files
 - Google Authenticator migration protobuf parsing and `otpauth://` / `.txt` / QR decoding
 - Smart Filter host matching, auto-lock, the typed `RESET` confirmation, and fresh re-authentication gates
+- Optional PIN unlock: the 5-try limit, PIN data reaching `chrome.storage.local`, or a PIN unlock passing a master-password gate
 - XSS or injection through imported data (issuer, account name) or DOM state
 - CSP bypasses, permission abuse, or message spoofing across extension pages
 - Secrets leaking to storage, logs, errors, DOM attributes, URLs, clipboard, or the network

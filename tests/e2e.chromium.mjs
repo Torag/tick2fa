@@ -814,6 +814,8 @@ test('Full Chromium E2E: isolation guards, popup core flows, backup.html single 
     await page.waitForVisible('#overflowMenu');
     await page.click('#lockBtn');
     await page.waitForVisible('#lockView');
+    // The master password unlocked once since the restart, so the PIN works again.
+    await page.waitForVisible('#pinLockForm');
     await page.click('#forgotResetBtn');
     await page.waitForVisible('#confirmTypedInput');
     assert.equal(await page.evaluate("document.querySelector('#confirmOkBtn').disabled"), true);
@@ -825,6 +827,8 @@ test('Full Chromium E2E: isolation guards, popup core flows, backup.html single 
     await page.waitForVisible('#setupView');
     const afterReset = await page.evaluate('new Promise(r => chrome.storage.local.get(null, r))');
     assert.equal('vault' in afterReset, false);
+    assert.equal('pinRecord' in afterReset, false, 'resetting the vault removes the PIN');
+    assert.equal(await page.evaluate("new Promise(r => chrome.storage.session.get('pinUnlock', (o) => r('pinUnlock' in o)))"), false);
   } catch (err) {
     if (page) await page.screenshot(path.join(FAILURE_SHOT_DIR, 'popup-failure.png')).catch(() => {});
     if (backupPage) await backupPage.screenshot(path.join(FAILURE_SHOT_DIR, 'backup-failure.png')).catch(() => {});

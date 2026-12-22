@@ -233,6 +233,9 @@ function clearSensitiveFields(id) {
   } else if (id === 'settingsModal') {
     el('newMasterPw').value = '';
     el('newMasterPwConfirm').value = '';
+    el('newPin').value = '';
+    el('newPinConfirm').value = '';
+    el('pinSetupError').classList.add('hidden');
     resetPasswordToggle(el('newMasterPw'), 'password');
     resetPasswordToggle(el('newMasterPwConfirm'), 'password');
   } else if (id === 'reauthModal') {
@@ -405,7 +408,13 @@ function lockLocally() {
   showLockView();
   // The PIN may have been removed or used up meanwhile, so ask the worker which form to show.
   sendMsg({ type: 'VAULT_STATUS' })
-    .then((status) => { if (state.locked && status?.pin) { state.pin = status.pin; showLockView(); } })
+    .then((status) => {
+      if (!state.locked || !status?.pin) return;
+      const changed = Boolean(status.pin.ready) !== Boolean(state.pin?.ready);
+      state.pin = status.pin;
+      // Re-render only when the form must change, so typed digits and open dialogs are kept.
+      if (changed) showLockView();
+    })
     .catch(() => {});
 }
 
@@ -1381,6 +1390,9 @@ async function openOptionPanel(key) {
     el('newMasterPw').value = '';
     el('newMasterPwConfirm').value = '';
     renderPinSettings();
+    sendMsg({ type: 'VAULT_STATUS' })
+      .then((status) => { if (status?.pin && state.activeOptionPanel === 'security') { state.pin = status.pin; renderPinSettings(); } })
+      .catch(() => {});
   } else if (key === 'clock') {
     updateClockPreview();
     state.clockTimerId = setInterval(updateClockPreview, 500);
@@ -1688,6 +1700,7 @@ function wireEvents() {
       const res = await sendMsg({ type: 'VAULT_RESET', confirm: true, confirmText: 'RESET' });
       if (!res?.ok) { showToast(res?.error || 'Reset failed'); return; }
       state.initialized = false; state.locked = true; state.accounts = [];
+      state.pin = { set: false, ready: false, attemptsLeft: 0 };
       state.currentCodes.clear();
       showView('setup'); showToast('Vault reset');
     } catch (e2) {
@@ -2013,6 +2026,7 @@ function wireEvents() {
     if (!verified) return;
     if (!result?.ok) { showToast(result?.error || 'Reset failed'); return; }
     state.initialized = false; state.locked = true; state.accounts = [];
+    state.pin = { set: false, ready: false, attemptsLeft: 0 };
     state.currentCodes.clear();
     state.settings = { ...DEFAULT_SETTINGS };
     applyTheme(state.settings.theme); applyScale(state.settings.uiScale); applyLanguage(state.settings.language);

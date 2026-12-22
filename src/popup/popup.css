@@ -251,7 +251,7 @@ html, body {
 .stack-sm { display: flex; flex-direction: column; gap: 6px; }
 .row-end { display: flex; justify-content: flex-end; gap: 6px; }
 .field { display: flex; flex-direction: column; gap: 5px; }
-.field label { font-size: 11.5px; font-weight: 600; color: var(--text-muted); }
+.field label, .field .field-label { font-size: 11.5px; font-weight: 600; color: var(--text-muted); }
 
 input[type="text"], input[type="password"], input[type="number"],
 input[type="search"], select, textarea {

@@ -9,7 +9,7 @@ Tick2FA (`tick2fa`) bundles the following third-party open-source library locall
 - **Component:** `lib/jsqr.js`
 - **Version:** `1.4.0`
 - **SHA-256:** `BC40C8A15196236B2314DB0856F72CA0B49980CD5413B8C852A7349F5FEE0859` (LF line endings, identical to `dist/jsQR.js` in the `jsqr@1.4.0` npm package)
-- **License:** Apache License 2.0 (compatible with MIT)
+- **License:** [Apache License 2.0](lib/jsqr.LICENSE.txt)
 - **Upstream:** https://github.com/cozmo/jsQR
 
 Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with the License. You may obtain a copy of the License at:

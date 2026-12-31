@@ -310,9 +310,27 @@ test('Full Chromium E2E: isolation guards, popup core flows, backup.html single 
     assert.equal(clip.reads, 0, 'F2: the clipboard is never read');
 
     // 5. Search, Reorder, Edit + Reveal Secret (with re-auth), Delete
-    await page.fill('#searchInput', 'Stripe');
+    await page.pressKey('/', 'Slash', 191);
+    assert.equal(await page.evaluate("document.activeElement.id"), 'searchInput');
+    await page.fill('#searchInput', 'ops ENTERPRISE');
     assert.equal(await page.evaluate("document.querySelectorAll('#accountList .account-card').length"), 1);
-    await page.fill('#searchInput', '');
+    assert.match(await page.text('#siteFilterLabel'), /1 of 2 accounts/);
+    assert.equal(await page.isVisible('#toggleSiteFilterBtn'), false);
+    await page.pressKey('ArrowDown', 'ArrowDown', 40);
+    assert.match(await page.evaluate("document.activeElement.getAttribute('aria-label')"), /ops@stripe/);
+    assert.equal(await page.evaluate('window.clipboardWrites.length'), 2, 'focus alone never copies');
+    await page.pressKey('Escape', 'Escape', 27);
+    assert.equal(await fieldValue('searchInput'), '');
+    assert.equal(await page.evaluate("document.activeElement.id"), 'searchInput');
+    await page.fill('#searchInput', 'GitHub ops');
+    assert.equal(await page.text('#emptyTitle'), 'No matching accounts');
+    await page.pressKey('ArrowUp', 'ArrowUp', 38);
+    assert.equal(await page.evaluate("document.activeElement.id"), 'searchInput');
+    await page.click('#clearSearchBtn');
+    assert.equal(await fieldValue('searchInput'), '');
+    assert.equal(await page.isVisible('#siteFilterBanner'), false);
+    await page.pressKey('ArrowUp', 'ArrowUp', 38);
+    assert.equal(await page.evaluate("document.activeElement === document.querySelector('#accountList li:last-child .account-copy-btn')"), true);
     assert.equal(await page.evaluate("document.querySelectorAll('#accountList .account-card').length"), 2);
 
     const firstBefore = await page.text('#accountList .account-card:first-child .account-issuer');
@@ -747,10 +765,13 @@ test('Full Chromium E2E: isolation guards, popup core flows, backup.html single 
     assert.equal(await page.evaluate("document.querySelectorAll('#accountList .account-card').length"), 4);
 
     // The master password stays one click away on the lock screen.
+    await page.fill('#searchInput', 'no such account');
     await page.click('#overflowMenuBtn');
     await page.waitForVisible('#overflowMenu');
     await page.click('#lockBtn');
     await page.waitForVisible('#pinLockForm');
+    assert.equal(await fieldValue('searchInput'), '');
+    assert.equal(await page.text('#siteFilterLabel'), '');
     await page.click('#useMasterPasswordBtn');
     await page.waitForVisible('#lockForm');
     assert.equal(await page.isVisible('#pinLockForm'), false);
@@ -758,6 +779,7 @@ test('Full Chromium E2E: isolation guards, popup core flows, backup.html single 
     await page.fill('#unlockPassword', masterPw2);
     await page.click('#unlockSubmitBtn');
     await page.waitForVisible('#mainView');
+    assert.equal(await page.evaluate("document.querySelectorAll('#accountList .account-card').length"), 4);
 
     // Verify chrome.storage.local contains ONLY encrypted vault & zero plaintext secrets
     const localDump = await backupPage.evaluate(

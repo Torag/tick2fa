@@ -1,10 +1,31 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 
 const sha256 = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+
+test('unpacked builds include both licenses and notices, without tests or screenshots', (t) => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'tick2fa-package-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const notices = ['LICENSE', 'THIRD_PARTY_NOTICES.md', 'lib/jsqr.LICENSE.txt'];
+  for (const item of ['manifest.json', 'package.json', 'backup.html', 'src', 'icons', 'lib/jsqr.js', ...notices]) {
+    fs.cpSync(item, path.join(cwd, item), { recursive: true });
+  }
+  for (const dir of ['tests', 'docs']) {
+    fs.mkdirSync(path.join(cwd, dir));
+    fs.writeFileSync(path.join(cwd, dir, 'example.txt'), 'development only');
+  }
+  execFileSync(process.execPath, [path.resolve('scripts/build.mjs')], { cwd });
+  const root = path.join(cwd, 'dist', 'unpacked');
+  for (const file of [...notices, 'lib/jsqr.js', 'manifest.json']) {
+    assert.equal(sha256(path.join(root, file)), sha256(file), file);
+  }
+  for (const dir of ['tests', 'docs']) assert.equal(fs.existsSync(path.join(root, dir)), false);
+});
 
 function listFiles(target) {
   if (!fs.statSync(target).isDirectory()) return [target];
@@ -39,7 +60,6 @@ test('F4: the release job verifies the tag signature and fails closed', () => {
 
 test('F6: security lint rejects a widened CSP, permission changes, and a modified jsQR', async (t) => {
   const { spawnSync } = await import('node:child_process');
-  const os = await import('node:os');
   const lint = path.resolve('scripts/lint-security.mjs');
   const runOnCopy = (mutate) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tick2fa-lint-'));

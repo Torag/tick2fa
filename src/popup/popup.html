@@ -199,12 +199,17 @@
             <circle cx="11" cy="11" r="8" />
             <line x1="21" y1="21" x2="16.65" y2="16.65" />
           </svg>
-          <input type="search" id="searchInput" class="search-input" placeholder="Search issuer or account..." aria-label="Search accounts" />
+          <input type="search" id="searchInput" class="search-input" placeholder="Search issuer or account..."
+                 aria-label="Search accounts" aria-controls="accountList" aria-describedby="searchHelp"
+                 aria-keyshortcuts="/" autocomplete="off" spellcheck="false" maxlength="256" />
+          <kbd class="search-shortcut" aria-hidden="true">/</kbd>
+          <span id="searchHelp" class="sr-only">Combine words from the issuer and account. Use the arrow keys to focus a result. Escape clears the search.</span>
         </div>
 
-        <div id="siteFilterBanner" class="site-filter-banner hidden" role="status">
-          <span id="siteFilterLabel" class="site-filter-label"></span>
+        <div id="siteFilterBanner" class="site-filter-banner hidden">
+          <span id="siteFilterLabel" class="site-filter-label" role="status" aria-atomic="true"></span>
           <button type="button" id="toggleSiteFilterBtn" class="link-btn"></button>
+          <button type="button" id="clearSearchBtn" class="link-btn hidden" aria-label="Clear search">Clear</button>
         </div>
 
         <div id="clipboardBanner" class="clipboard-banner hidden" role="status" aria-live="polite">

@@ -2,6 +2,12 @@
 
 All notable changes to Tick2FA (`tick2fa`) are documented in this file.
 
+## Unreleased
+
+- Search by issuer and account together, in either order. The popup shows the match count across all sites. Use the arrow keys to focus a result and Escape to clear the search.
+- Locking or resetting the vault now clears the search, site labels and temporary **Show all** choice. The countdown reuses the visible cards instead of searching the vault on every tick.
+- Include the Tick2FA license, third-party notices and full jsQR license in the packaged extension.
+
 ## [1.0.1] — 2026-12-22
 
 ### Added

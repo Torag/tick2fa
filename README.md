@@ -1,66 +1,87 @@
 # Tick2FA
 
-**Offline, encrypted two-factor codes. No accounts, no tracking.**
+Generate time-based two-factor authentication codes in Chrome, even when you're offline. Tick2FA keeps your accounts in an encrypted vault on this device. You can add a single QR code, import a batch from Google Authenticator, or enter a key by hand.
 
-Tick2FA is a free, open-source Manifest V3 Chrome extension for TOTP two-factor authentication. Codes are generated locally via the Web Crypto API (`src/totp.js`) and secrets stay encrypted on your device (`src/crypto.js`). The extension makes **zero network requests** and collects **zero data**.
+**[Install from source](#install) · [Try a demo account](#try-a-demo-account) · [Privacy](PRIVACY.md) · [Report a security concern](SECURITY.md) · [Contribute](CONTRIBUTING.md)**
 
-> **Status:** Tick2FA has **not been independently audited**. Read the [Limitations](#limitations) before storing critical accounts, and always maintain offline `.authbackup` copies plus your services' emergency recovery codes.
+<p>
+  <img src="docs/screenshots/vault.png" width="320" alt="Light theme showing four fictional accounts with masked codes and countdowns">
+  <img src="docs/screenshots/search.png" width="320" alt="Dark theme showing two GitHub accounts after searching for github alex">
+</p>
 
----
+> **Before using real accounts**
+>
+> Tick2FA has not been independently audited. There is no password reset or cloud recovery. Read the [limitations](#limitations), keep your recovery codes, and save an encrypted backup offline.
+
+## Install
+
+Use a desktop Chromium browser, Git and the Node.js version in [`.nvmrc`](.nvmrc). For a first look, use a separate browser profile with no real accounts.
+
+```sh
+git clone https://github.com/Torag/tick2fa.git
+cd tick2fa
+npm ci
+npm run lint
+npm run build
+```
+
+1. Go to `chrome://extensions` and enable **Developer mode**.
+2. Select **Load unpacked** and choose the **`dist/unpacked`** folder containing `manifest.json`.
+3. Open Tick2FA from the Extensions menu. Choose a unique master password of at least 12 characters and select **Create Encrypted Vault**.
+
+Keep the unpacked folder in place. To test changes in the same profile, rebuild in the same location and click **Reload** on the extension card. Back up real accounts before updating. Removing the extension can erase the local vault.
+
+## Try a demo account
+
+Choose **Add your first account → Manual**. Use the following fictional account and leave the advanced settings at their defaults. The key is public test data. **Never use it to secure an account.**
+
+| Field | Demo value |
+| --- | --- |
+| Issuer | `GitHub` |
+| Account Name | `alex+work@example.com` |
+| Secret Key (Base32) | `GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ` |
+
+Select **Save Account**. If the current tab filters out the demo, select **Show all**. The code starts masked and the ring counts down to the next code.
+
+| To do this | In the popup |
+| --- | --- |
+| Find the demo | Press **/** outside a text field and type `work github`. Both terms must match the same card, in either order. Searches include all sites. |
+| Check the selected account | Press **↓** for the first match or **↑** for the last. Moving focus leaves the clipboard untouched. |
+| Copy a code | Check the site and account, then press **Enter** on the focused card or click the card. The code is briefly visible with default settings. |
+| Return to the previous filter | Press **Esc** or choose **Clear**. Open menus and dialogs take precedence over search. |
+| Lock the vault | Choose **⋮ → Lock vault**. Unlock again to confirm the search is empty. |
+
+**Trying this with a service?** Use the unique QR code or secret supplied by that service. Keep the previous authenticator and recovery codes available until you've verified a sign-in. Use **⋮ → Backup & Restore** to create an encrypted `.authbackup` and keep the passphrase separately.
+
+**Something unexpected?** [Report a bug with demo data](https://github.com/Torag/tick2fa/issues/new?template=bug_report.yml) and include the browser version and steps to reproduce it. Report security issues [privately](SECURITY.md). Keep real keys, account names, screenshots and backup files out of public reports.
 
 ## Features
 
 - **RFC 6238 TOTP (`src/totp.js`):** Supports `HMAC-SHA1`, `HMAC-SHA256`, and `HMAC-SHA512`, 6 or 8 digits, configurable periods, and offline clock calibration.
 - **Encrypted local vault (`src/crypto.js`, `src/background.js`):** Secrets are encrypted at rest with `AES-256-GCM` and `PBKDF2-HMAC-SHA256` (`600,000` iterations, random 16-byte salt, fresh 12-byte IV, authenticated header AAD).
 - **Add accounts cleanly (`src/popup/popup.js`, `src/totpQrScan.js`):** Manual Base32 entry or single-TOTP active-tab QR capture (`activeTab`): **Select QR Area** lets you drag a box around the QR code on a screenshot of the visible tab, shown inside the popup (`src/snipSelection.js`), or **Scan Whole Tab** scans everything visible. Only what the visible tab shows can be scanned, not the rest of the screen.
-- **Site-aware Smart Filter & Scale (`src/urlMatch.js`):** Lists accounts that match the active tab's hostname first, without host permissions or content scripts, and supports UI Scale (`85%`–`125%`). Tick2FA never types codes into web pages: you copy a code and paste it yourself.
+- **Site-aware Smart Filter & Scale (`src/urlMatch.js`):** Filters accounts by the active tab's hostname, without host permissions or content scripts, and supports UI Scale (`85%`–`125%`). Tick2FA never types codes into web pages: you copy a code and paste it yourself.
 - **Isolated Backup & Import workspace (`backup.html`, `src/backup/backupEngine.js`, `src/backup/migration.js`):**
   - Import from Google Authenticator (`otpauth-migration://` QR screenshots, multi-QR batches, or pasted URIs), `otpauth://` URIs, or `.txt`/`.csv` files.
   - Create and restore `.authbackup` encrypted backups with dedicated 12+ char passphrases or a generated 10-word passphrase (80 bits, `src/backup/wordlist.js`), Merge or Replace modes, and a 10-minute Undo snapshot.
 - **Optional PIN unlock:** a 5–8 digit PIN for quick daily unlocking after the master password has opened the vault once since Chrome started. Off by default; 5 wrong PINs, a Chrome restart or a password change bring back the master password, which sensitive actions always need.
-- **Session & privacy protections (`src/popup/reauth.js`, `src/background.js`):** Auto-lock via `chrome.alarms`, brute-force throttling, fresh master-password re-authentication for sensitive actions (including deleting an account and changing the clock offset), deleting a locked vault only after typing `RESET`, code masking (`••• •••`), click-to-copy with configurable clipboard auto-clear while the popup or Backup tab is open (otherwise the next time Tick2FA opens) and **Clear now**, Clock-Bow Key light & dark themes, and full keyboard accessibility.
-
----
-
-## Install
-
-### From the Chrome Web Store
-*(Chrome Web Store listing link will be added after publication.)*
-
-### From source / reproducible build
-
-```bash
-git clone https://github.com/torag/tick2fa.git
-cd tick2fa
-# use the Node.js version in .nvmrc if you want to compare the ZIP hash
-npm ci
-npm run lint
-npm run build          # outputs dist/unpacked/ and dist/tick2fa-1.0.1.zip
-```
-
-1. Open `chrome://extensions` in Chrome.
-2. Enable **Developer mode** (top right).
-3. Click **Load unpacked** and select the `dist/unpacked/` folder.
+- **Session & privacy protections (`src/popup/reauth.js`, `src/background.js`):** Auto-lock via `chrome.alarms`, brute-force throttling, fresh master-password re-authentication for sensitive actions (including deleting an account and changing the clock offset), deleting a locked vault only after typing `RESET`, code masking (`••• •••`), click-to-copy with configurable clipboard auto-clear while the popup or Backup tab is open (otherwise the next time Tick2FA opens) and **Clear now**, Clock-Bow Key light & dark themes, and keyboard navigation.
 
 ---
 
 ## Verify the release
 
-The release workflow checks that the tag is signed by a key listed in `.github/allowed_signers` on `main`, that the signed name and `manifest.json` version match the release, and that the commit is on `main`. If any check fails, or the file is missing, it does not publish. Someone who can push tags could change the workflow in their own tag, so this also depends on GitHub rules limiting who can create `v*` tags. You can check the signature yourself with `git verify-tag`. Builds are deterministic: the same commit and the Node.js version in `.nvmrc` give the same ZIP. Another Node.js version can compress differently and give a different hash.
+Check [GitHub Releases](https://github.com/Torag/tick2fa/releases) for a published tag and its `SHA256SUMS.txt`. If none is available, the source build above is for testing. A version in the manifest alone does not establish that a release exists.
 
-```bash
-git checkout v1.0.1
-npm ci && npm run lint && npm run build
-sha256sum dist/tick2fa-1.0.1.zip
-# Compare the output with SHA256SUMS.txt from the GitHub Release
-```
+For a published version, check out its exact tag in a clean clone. Verify the signed tag against a trusted maintainer key with `git verify-tag <tag>` before building. Use the Node.js version in that tag's `.nvmrc`. Run `npm ci`, `npm run lint` and `npm run build` in that checkout, then compare the ZIP's hash against the matching filename in the release checksums.
 
-Windows PowerShell:
+| Platform | Command from the repository root |
+| --- | --- |
+| Linux | `sha256sum dist/*.zip` |
+| macOS | `shasum -a 256 dist/*.zip` |
+| Windows PowerShell | `Get-FileHash dist/*.zip -Algorithm SHA256` |
 
-```powershell
-Get-FileHash dist\tick2fa-1.0.1.zip -Algorithm SHA256
-# Compare with SHA256SUMS.txt from the GitHub Release
-```
+The [release workflow](.github/workflows/ci-release.yml) checks the signer list on `main`, the tag name, the manifest version and the commit's ancestry. A missing `.github/allowed_signers` blocks publication. Restrict who can create release tags, since a tag can carry its own workflow. See [SECURITY.md](SECURITY.md).
 
 ---
 
@@ -113,7 +134,7 @@ Please read these carefully:
 
 ## Development & Tests
 
-Requires Node.js 20+. CI and releases use the version in `.nvmrc`:
+For the full suite, use the Node.js version in [`.nvmrc`](.nvmrc) and a Chromium build that supports loading unpacked extensions from the command line.
 
 ```bash
 npm ci

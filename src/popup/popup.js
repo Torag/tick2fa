@@ -1,4 +1,5 @@
 import { hasMixedScripts } from '../accountUtils.js';
+import { searchAccounts } from './accountSearch.js';
 import { eraseClipboard } from '../clipboard.js';
 import { MIN_MASTER_PASSWORD_LEN, newMasterPasswordError, pinError } from '../passwordPolicy.js';
 import { isValidBase32, normalizeBase32 } from '../base32.js';
@@ -220,6 +221,23 @@ function showView(name) {
   }
   closeOverflowMenu();
   if (!isMain) {
+    clearAllRevealTimers();
+    state.renderedCards.clear();
+    state.currentCodes.clear();
+    state.revealedIds.clear();
+    state.autoMaskedIds.clear();
+    state.lastRenderKeys.clear();
+    el('accountList').textContent = '';
+    state.searchQuery = '';
+    state.showAllOverride = false;
+    state.activeTabHost = null;
+    el('searchInput').value = '';
+    el('siteFilterLabel').textContent = '';
+    el('toggleSiteFilterBtn').textContent = '';
+    el('siteFilterBanner').classList.add('hidden');
+    el('emptyTitle').textContent = '';
+    el('emptyAddForSiteBtn').textContent = '';
+    el('emptyShowAllBtn').textContent = '';
     stopTotpTicker();
     closeAllModals();
   }
@@ -395,16 +413,9 @@ function reportActivity() {
 
 function lockLocally() {
   clearClipboardNow({ userClicked: false }).catch(() => {});
-  clearAllRevealTimers();
   endSnip();
   state.locked = true;
   state.accounts = [];
-  state.renderedCards.clear();
-  state.currentCodes.clear();
-  state.revealedIds.clear();
-  state.autoMaskedIds.clear();
-  state.lastRenderKeys.clear();
-  el('accountList').textContent = '';
   showLockView();
   // The PIN may have been removed or used up meanwhile, so ask the worker which form to show.
   sendMsg({ type: 'VAULT_STATUS' })
@@ -468,30 +479,34 @@ function isUrlFilterActive() {
 }
 
 function getFilteredAccounts() {
-  const q = state.searchQuery.trim().toLowerCase();
-  if (q) {
-    return state.accounts.filter((a) =>
-      a.issuer.toLowerCase().includes(q) || a.name.toLowerCase().includes(q)
-    );
-  }
-  return isUrlFilterActive() ? state.accounts.filter((a) => accountMatchesTabHost(a, state.activeTabHost)) : state.accounts;
+  if (isUrlFilterActive()) return state.accounts.filter((a) => accountMatchesTabHost(a, state.activeTabHost));
+  return searchAccounts(state.accounts, state.searchQuery);
 }
 
-function updateSiteFilterBanner() {
+function clearSearch() {
+  state.searchQuery = '';
+  el('searchInput').value = '';
+  renderAccountList();
+  el('searchInput').focus();
+}
+
+function updateSiteFilterBanner(matchCount) {
   const banner = el('siteFilterBanner');
-  if (state.settings.filterByCurrentUrl === false || !state.activeTabHost || state.accounts.length === 0) {
-    banner.classList.add('hidden');
-    return;
-  }
-  banner.classList.remove('hidden');
   const label = el('siteFilterLabel');
   const btn = el('toggleSiteFilterBtn');
-  if (state.searchQuery.trim()) {
-    label.textContent = `Searching all ${state.accounts.length} accounts`;
-    btn.classList.add('hidden');
+  const searching = Boolean(state.searchQuery.trim());
+  const siteAvailable = state.settings.filterByCurrentUrl !== false && state.activeTabHost && state.accounts.length > 0;
+  banner.classList.toggle('hidden', !searching && !siteAvailable);
+  btn.classList.toggle('hidden', searching);
+  el('clearSearchBtn').classList.toggle('hidden', !searching);
+  if (searching) {
+    label.textContent = `All sites · ${matchCount} of ${state.accounts.length} ${state.accounts.length === 1 ? 'account' : 'accounts'}`;
     return;
   }
-  btn.classList.remove('hidden');
+  if (!siteAvailable) {
+    label.textContent = '';
+    return;
+  }
   if (state.showAllOverride) {
     label.textContent = `Showing all (${state.accounts.length})`;
     btn.textContent = `Only ${state.activeTabHost.baseDomain}`;
@@ -641,7 +656,7 @@ function renderAccountList() {
   const isSearching = state.searchQuery.trim().length > 0;
   const urlFiltered = isUrlFilterActive();
 
-  updateSiteFilterBanner();
+  updateSiteFilterBanner(filtered.length);
   listEl.textContent = '';
   state.renderedCards.clear();
   state.lastRenderKeys.clear();
@@ -674,8 +689,8 @@ function renderAccountList() {
   listEl.classList.remove('hidden');
   const canReorder = !isSearching && !urlFiltered;
 
-  filtered.forEach((acc) => {
-    const globalIdx = state.accounts.findIndex((a) => a.id === acc.id);
+  // Reordering is available only when this index is also the saved account index.
+  filtered.forEach((acc, globalIdx) => {
     const li = document.createElement('li');
     li.className = 'account-card';
     li.dataset.id = acc.id;
@@ -875,7 +890,7 @@ function renderAccountList() {
     li.append(copyBtn, rail, actions);
     listEl.appendChild(li);
 
-    state.renderedCards.set(acc.id, { copyBtn, codeEl, nextEl, ringWrap: ring.wrap, ringWedge: ring.wedge, ringProgress: ring.progress, ringLabel: ring.label });
+    state.renderedCards.set(acc.id, { acc, copyBtn, codeEl, nextEl, ringWrap: ring.wrap, ringWedge: ring.wedge, ringProgress: ring.progress, ringLabel: ring.label });
   });
 
   updateTotpTick();
@@ -890,7 +905,8 @@ async function updateTotpTick() {
   }
 
   const now = Date.now() + Number(state.settings.timeOffsetSeconds || 0) * 1000;
-  const visible = getFilteredAccounts();
+  // Use the rendered set rather than matching every label again four times per second.
+  const visible = Array.from(state.renderedCards.values(), (card) => card.acc);
   if (visible.length === 0) return;
 
   const staleIds = [];
@@ -926,6 +942,7 @@ async function updateTotpTick() {
     state.fetchingCodes = true;
     try {
       const res = await sendMsg({ type: 'VAULT_GET_CODES', ids: staleIds });
+      if (state.locked) return;
       if (res?.locked) {
         lockLocally();
         return;
@@ -1451,6 +1468,7 @@ function wireEvents() {
 
   document.addEventListener('keydown', (e) => {
     if (modalCtrl.handleTabKey(e)) return;
+    if (e.isComposing || e.defaultPrevented) return;
     if (e.key === 'Escape') {
       if (isSnipping()) {
         e.preventDefault();
@@ -1473,14 +1491,25 @@ function wireEvents() {
         e.preventDefault();
         if (topId === 'settingsModal' && state.activeOptionPanel) { showOptionsMenu(); return; }
         closeModal(topId);
+      } else if (!state.locked && state.searchQuery) {
+        e.preventDefault();
+        clearSearch();
       }
       return;
     }
-    if (e.key === '/' && !state.locked && state.initialized && !document.querySelector('.sheet-modal:not(.hidden), .dialog-modal:not(.hidden)') && !['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) {
+    if (state.locked || !state.initialized || modalCtrl.getTopModalId() ||
+        e.altKey || e.ctrlKey || e.metaKey || !el('overflowMenu').classList.contains('hidden') ||
+        document.querySelector('#accountList .account-card.menu-open')) return;
+    if (e.key === '/' && !['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) {
       e.preventDefault(); el('searchInput').focus();
     }
-    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && document.activeElement?.classList.contains('account-copy-btn')) {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       const btns = Array.from(el('accountList').querySelectorAll('.account-copy-btn'));
+      if (document.activeElement === el('searchInput') && btns.length && !e.shiftKey) {
+        e.preventDefault();
+        btns.at(e.key === 'ArrowDown' ? 0 : -1).focus();
+        return;
+      }
       const i = btns.indexOf(document.activeElement);
       if (i !== -1) {
         e.preventDefault();
@@ -1708,7 +1737,12 @@ function wireEvents() {
     }
   });
 
-  el('searchInput').addEventListener('input', (e) => { state.searchQuery = e.target.value; renderAccountList(); });
+  el('searchInput').addEventListener('input', (e) => {
+    state.searchQuery = e.target.value;
+    renderAccountList();
+    el('accountList').closest('.main-scroll').scrollTop = 0;
+  });
+  el('clearSearchBtn').addEventListener('click', clearSearch);
   el('clearClipboardNowBtn').addEventListener('click', () => clearClipboardNow({ userClicked: true }));
   el('toggleSiteFilterBtn').addEventListener('click', () => { state.showAllOverride = !state.showAllOverride; renderAccountList(); });
   el('emptyShowAllBtn').addEventListener('click', () => { state.showAllOverride = true; renderAccountList(); });

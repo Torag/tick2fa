@@ -5,6 +5,8 @@ import zlib from 'node:zlib';
 import { generateSbom } from './sbom.mjs';
 
 const RUNTIME_PATHS = [
+  'LICENSE',
+  'THIRD_PARTY_NOTICES.md',
   'manifest.json',
   'backup.html',
   'icons/icon16.png',
@@ -12,6 +14,7 @@ const RUNTIME_PATHS = [
   'icons/icon48.png',
   'icons/icon128.png',
   'lib/jsqr.js',
+  'lib/jsqr.LICENSE.txt',
   'src',
 ];
 

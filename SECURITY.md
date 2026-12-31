@@ -61,7 +61,7 @@ If you act in good faith, follow this policy, avoid accessing other users' data,
 
 | Version | Supported |
 |---|---|
-| `1.0.x` (Latest release) | Yes |
+| `1.0.x` | Yes |
 | Older releases | No — please update |
 
 ## Audit status

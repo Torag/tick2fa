@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tick2FA — Offline authenticator for Chrome</title>
+<meta name="description" content="Generate two-factor authentication codes offline in Chrome. Tick2FA is a free, open-source authenticator with a local encrypted vault.">
+<link rel="icon" href="logo.svg"><link rel="stylesheet" href="style.css"><script src="site.js" defer></script>
+</head>
+<body>
+<svg class="defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
+<symbol id="github" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 .6A11.6 11.6 0 0 0 8.33 23.2c.58.11.79-.25.79-.56v-2.15c-3.23.7-3.9-1.37-3.9-1.37-.53-1.35-1.29-1.7-1.29-1.7-1.05-.73.08-.72.08-.72 1.17.08 1.78 1.2 1.78 1.2 1.04 1.78 2.72 1.27 3.39.97.1-.75.41-1.27.74-1.56-2.58-.29-5.29-1.29-5.29-5.74 0-1.27.45-2.3 1.2-3.11-.12-.29-.52-1.48.11-3.08 0 0 .98-.31 3.2 1.19a11 11 0 0 1 5.82 0c2.22-1.5 3.19-1.19 3.19-1.19.64 1.6.24 2.79.12 3.08a4.46 4.46 0 0 1 1.2 3.11c0 4.46-2.72 5.44-5.31 5.73.42.36.79 1.07.79 2.16v3.18c0 .31.21.67.8.56A11.6 11.6 0 0 0 12 .6Z"/></symbol>
+<symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 4V3H6a3 3 0 0 0-3 3v9h1"/></symbol>
+<symbol id="down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3q0 2 2 2h12q2 0 2-2v-3"/></symbol>
+<symbol id="lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/></symbol>
+<symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5 11-11"/></symbol>
+</defs></svg>
+<header><div class="wrap bar"><a href="#home" class="brand"><img src="logo.svg" alt="">Tick2FA</a>
+<nav id="nav"><a href="#features">Features</a><a href="#install">How to install</a><a href="#security">Security</a><a href="#faq">FAQ</a></nav>
+<a class="git" href="https://github.com/Torag/tick2fa"><svg><use href="#github"/></svg>GitHub <span>↗</span></a>
+<button id="menu" aria-expanded="false" aria-controls="nav" aria-label="Menu">☰</button></div></header>
+<main id="home">
+<section class="hero"><div class="wrap lead">
+<div class="intro">
+<a class="badge" href="https://github.com/Torag/tick2fa/releases/tag/v1.00"><i></i> v1.00 <b>·</b> Open source <span>↗</span></a>
+<h1>Your 2FA codes.<br><em>Right in Chrome.</em></h1>
+<p>Generate one-time codes offline. Keep your accounts in an encrypted vault on your device, with no cloud account required.</p>
+<div class="actions"><a class="primary" href="https://github.com/Torag/tick2fa/releases/download/v1.00/tick2fa-1.0.0.zip"><svg><use href="#down"/></svg>Download ZIP</a><a class="secondary" href="#install">Install guide <span>→</span></a></div>
+<div class="note"><svg><use href="#check"/></svg>Free to use <b>·</b> MIT license <b>·</b> No tracking</div>
+</div>
+<div class="scene" aria-label="Interactive preview with sample accounts">
+<div class="orbits"><i></i><i></i><i></i></div>
+<div class="panel">
+<div class="panelhead"><div class="brand"><img src="logo.svg" alt="">Tick2FA</div><button id="mask" aria-label="Hide sample codes"><svg viewBox="0 0 24 24"><path d="M2 12Q12-4 22 12 12 28 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M3 3l18 18"/></svg></button><button id="theme" aria-label="Switch preview theme"><svg viewBox="0 0 24 24"><path d="M21 14a9 9 0 0 1-11-11A9.2 9.2 0 1 0 21 14Z"/></svg></button></div>
+<div id="rows"></div>
+<div class="demo"><i></i><span id="message" role="status">Live demo · Sample codes only</span></div>
+</div>
+<svg class="shield" viewBox="0 0 150 165" aria-hidden="true">
+<defs><linearGradient id="rim" x2=".7" y2="1"><stop stop-color="#f0fbff"/><stop offset=".36" stop-color="#76afff"/><stop offset=".72" stop-color="#2854e5"/><stop offset="1" stop-color="#1035bd"/></linearGradient><linearGradient id="face" x2=".85" y2="1"><stop stop-color="#92d1ff"/><stop offset=".45" stop-color="#357aff"/><stop offset="1" stop-color="#1531ca"/></linearGradient></defs>
+<path fill="url(#rim)" d="M73 4Q105 22 137 25Q146 26 146 37V75Q143 129 79 161Q69 165 59 158Q4 128 4 67V34Q4 24 15 23Q44 19 66 5Z"/>
+<path fill="url(#face)" stroke="#b9dfff" stroke-width="3" d="M67 8Q97 25 132 30V71Q131 121 68 154Q10 122 10 69V30Q39 24 67 8Z"/>
+<path fill="#1644d9" opacity=".28" d="M68 13V149Q127 117 128 71V34Q95 29 68 13Z"/>
+<path d="M40 77l20 20 41-43" stroke="#0f329c" stroke-width="17" opacity=".4" transform="translate(0 4)"/><path d="M40 77l20 20 41-43" stroke="white" stroke-width="15"/></svg>
+<div class="floater"><svg viewBox="0 0 24 24"><use href="#lock"/></svg></div>
+<span class="spark s1">✦</span><span class="spark s2">✦</span><span class="spark s3">✦</span>
+</div></div></section>
+<section id="features" class="wrap block"><div class="label">Features</div><h2>Built for everyday sign-ins.</h2>
+<div class="grid">
+<article><svg viewBox="0 0 24 24"><use href="#lock"/></svg><h3>Encrypted on your device</h3><p>Your master password protects a local AES-256-GCM vault. Set an idle timer to lock it automatically.</p></article>
+<article><svg viewBox="0 0 24 24"><path d="M2 8q4-3 9-3m5 1q4 1 6 3M5 12q3-2 6-2m-3 6q4-3 8 0M3 3l18 18M12 20h.1"/></svg><h3>Works offline</h3><p>Generate time-based codes even in airplane mode. Keep your device clock accurate so codes stay in sync.</p></article>
+<article><svg viewBox="0 0 24 24"><path d="M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5"/><path d="M7 7h3v3H7zm7 0h3v3h-3zM7 14h3v3H7zm7 0h3v3"/></svg><h3>Scan or import</h3><p>Select a QR code on the current tab, enter a key manually, or transfer accounts from Google Authenticator.</p></article>
+</div></section>
+<section id="install" class="tint"><div class="wrap block split"><div><div class="label">Installation</div><h2>Set up Tick2FA.</h2><p>Use the signed v1.00 release for desktop Chrome. The extension version is 1.0.0.</p><a class="link" href="https://github.com/Torag/tick2fa/releases/tag/v1.00">Release files and signature verification ↗</a></div>
+<ol><li><h3>Download and extract</h3><p><a href="https://github.com/Torag/tick2fa/releases/download/v1.00/tick2fa-1.0.0.zip">Download the ZIP</a>, verify the checksum and signature, then extract it to a permanent folder.</p></li>
+<li><h3>Load the extension</h3><p>Open <code>chrome://extensions</code> in a separate Chrome profile. Turn on Developer mode, choose <strong>Load unpacked</strong> and select the folder containing <code>manifest.json</code>.</p></li>
+<li><h3>Create your vault</h3><p>Set a unique master password. Try the <a href="https://github.com/Torag/tick2fa#try-a-demo-account">demo account</a> before adding real accounts.</p></li></ol></div></section>
+<section id="security" class="wrap block split"><div class="screens"><img src="vault.png" alt="Tick2FA with masked codes in light mode" loading="lazy"><img src="search.png" alt="Searching for two demo accounts in dark mode" loading="lazy"></div><div><div class="label">Security</div><h2>You hold the keys.</h2><p>Tick2FA keeps secrets on your device. There’s no server to reset your password. Save a recovery key and an encrypted backup offline, and store the backup passphrase separately.</p><p>Tick2FA hasn’t been independently audited. A compromised device can expose codes and secrets. Keep your existing authenticator until you’ve tested a sign-in.</p><a class="link" href="https://github.com/Torag/tick2fa/blob/main/SECURITY.md">Read the security policy ↗</a></div></section>
+<section class="tint" id="faq"><div class="wrap block split"><div><div class="label">FAQ</div><h2>Common questions.</h2></div><div>
+<details><summary>Does Tick2FA work on my phone?</summary><p>Tick2FA is a desktop Chrome extension. Its vault doesn’t sync between devices.</p></details>
+<details><summary>Can Tick2FA read every tab?</summary><p>Opening the popup lets Tick2FA use the current tab’s hostname to suggest accounts. A QR scan captures the visible tab only when you start it. The image is processed locally.</p></details>
+<details><summary>What happens if I uninstall it?</summary><p>Removing the extension can delete the vault. Create an encrypted backup in Backup &amp; Restore and verify that it works before uninstalling or switching profiles.</p></details>
+<details><summary>Where can I get help?</summary><p><a href="https://github.com/Torag/tick2fa/issues">Open a GitHub issue</a> with synthetic data. Never post secrets, account details or recovery codes. <a href="https://github.com/Torag/tick2fa/security/policy">Report security problems privately.</a></p></details>
+</div></div></section></main>
+<footer class="wrap bar"><a class="brand" href="#home"><img src="logo.svg" alt="">Tick2FA</a><small>By Minhaj Ul Karim Torag</small><a href="https://github.com/Torag/tick2fa/blob/main/PRIVACY.md">Privacy</a><a href="https://github.com/Torag/tick2fa/blob/main/LICENSE">MIT License</a><a href="https://github.com/Torag/tick2fa">GitHub ↗</a></footer>
+</body></html>
+

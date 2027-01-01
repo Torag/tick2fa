@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="clockBowGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#3B41C5" />
+      <stop offset="52%" stop-color="#2563EB" />
+      <stop offset="100%" stop-color="#0D9488" />
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="124" height="124" rx="28" fill="url(#clockBowGrad)" />
+  <path d="M 78 50 L 78 29 A 21 21 0 0 1 92.8 64.8 Z" fill="#E0F2FE" fill-opacity="0.34" />
+  <line x1="62" y1="66" x2="29" y2="99" stroke="#FFFFFF" stroke-width="11.5" stroke-linecap="round" />
+  <line x1="34" y1="94" x2="43" y2="103" stroke="#FFFFFF" stroke-width="9" stroke-linecap="round" />
+  <line x1="46" y1="82" x2="54" y2="90" stroke="#FFFFFF" stroke-width="9" stroke-linecap="round" />
+  <circle cx="78" cy="50" r="23" stroke="#FFFFFF" stroke-width="10" />
+  <line x1="78" y1="50" x2="78" y2="36" stroke="#FFFFFF" stroke-width="4.5" stroke-linecap="round" />
+  <line x1="78" y1="50" x2="87" y2="59" stroke="#FFFFFF" stroke-width="4.5" stroke-linecap="round" />
+  <circle cx="78" cy="50" r="4.5" fill="#FFFFFF" />
+</svg>

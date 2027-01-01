@@ -1,9 +1,10 @@
 import { hasMixedScripts } from '../accountUtils.js';
 import { searchAccounts } from './accountSearch.js';
 import { eraseClipboard } from '../clipboard.js';
-import { MIN_MASTER_PASSWORD_LEN, newMasterPasswordError, pinError } from '../passwordPolicy.js';
+import { MIN_MASTER_PASSWORD_LEN, newMasterPasswordError, passwordHintError, pinError } from '../passwordPolicy.js';
+import { generatePassphrase } from '../passphrase.js';
 import { isValidBase32, normalizeBase32 } from '../base32.js';
-import { getTotpWindow, normalizeAlgorithm } from '../totp.js';
+import { isCurrentCode, getTotpWindow, normalizeAlgorithm } from '../totp.js';
 import { scanSingleTotpFromTabImage } from '../totpQrScan.js';
 import { clientToImagePoint, cropRect, normalizeSelection } from '../snipSelection.js';
 import { accountMatchesTabHost, accountTabMatchKind, parseTabHost } from '../urlMatch.js';
@@ -20,7 +21,8 @@ import {
 const RING_R = 11;
 const RING_C = 2 * Math.PI * RING_R;
 const AUTO_MASK_MS = 3_000;
-const EXPECTED_WORKER_VERSION = 4;
+const EXPECTED_WORKER_VERSION = 7;
+const QUICK_BANNER_DISMISS_KEY = 'tick2fa_hide_quick_banner';
 
 const DEFAULT_SETTINGS = {
   autoLockMinutes: 5,
@@ -33,6 +35,7 @@ const DEFAULT_SETTINGS = {
   autoMaskAfterCopy: true,
   filterByCurrentUrl: true,
   language: 'en',
+  passwordHint: '',
   lastBackupAt: null,
   lastAccountChangeAt: null,
 };
@@ -60,6 +63,8 @@ const state = {
   initialized: false,
   locked: true,
   pin: { set: false, ready: false, attemptsLeft: 0 },
+  recovery: { set: false, pending: false },
+  generatedRecoveryKey: '',
   settings: { ...DEFAULT_SETTINGS },
   accounts: [],
   searchQuery: '',
@@ -103,7 +108,12 @@ function showToast(text) {
   txt.textContent = text;
   toast.classList.remove('hidden');
   clearTimeout(state.toastTimerId);
-  state.toastTimerId = setTimeout(() => toast.classList.add('hidden'), 2200);
+  state.toastTimerId = setTimeout(() => toast.classList.add('hidden'), Math.max(2200, text.length * 60));
+}
+
+function showInlineError(id, text) {
+  el(id).textContent = text;
+  el(id).classList.toggle('hidden', !text);
 }
 
 function triggerShake(node) {
@@ -220,6 +230,17 @@ function showView(name) {
     el(id).classList.toggle('hidden', !isMain);
   }
   closeOverflowMenu();
+  hidePassphrases();
+  if (name === 'setup') {
+    el('setupPassword').value = '';
+    el('setupPasswordConfirm').value = '';
+    el('setupHint').value = '';
+    el('setupError').classList.add('hidden');
+    el('setupStrengthFill').className = 'strength-fill';
+    el('setupStrengthLabel').textContent = `Enter at least ${MIN_MASTER_PASSWORD_LEN} characters`;
+    resetPasswordToggle(el('setupPassword'), 'password');
+    resetPasswordToggle(el('setupPasswordConfirm'), 'password');
+  }
   if (!isMain) {
     clearAllRevealTimers();
     state.renderedCards.clear();
@@ -249,15 +270,23 @@ function clearSensitiveFields(id) {
     el('accSecret').value = '';
     resetPasswordToggle(el('accSecret'), 'secret');
   } else if (id === 'settingsModal') {
-    el('newMasterPw').value = '';
-    el('newMasterPwConfirm').value = '';
-    el('newPin').value = '';
-    el('newPinConfirm').value = '';
-    el('pinSetupError').classList.add('hidden');
+    for (const field of ['newMasterPw', 'newMasterPwConfirm', 'newMasterHint', 'newPin', 'newPinConfirm', 'recoveryConfirmInput']) {
+      el(field).value = '';
+    }
+    for (const error of ['pinSetupError', 'hintError', 'recoveryConfirmError', 'changePasswordError']) showInlineError(error, '');
     resetPasswordToggle(el('newMasterPw'), 'password');
     resetPasswordToggle(el('newMasterPwConfirm'), 'password');
+    hidePassphrases();
+  } else if (id === 'recoveryKeyModal') {
+    // Closed before confirming: go to the field that finishes it, because the key is not shown again.
+    const unfinished = Boolean(state.generatedRecoveryKey) && state.recovery?.pending && !state.locked;
+    state.generatedRecoveryKey = '';
+    el('recoveryKeyDisplay').textContent = '';
+    showInlineError('recoveryKeyError', '');
+    if (unfinished) setTimeout(() => el('recoveryConfirmInput').focus(), 20);
   } else if (id === 'reauthModal') {
     el('reauthPassword').value = '';
+    el('reauthPin').value = '';
     resetPasswordToggle(el('reauthPassword'), 'password');
     el('reauthError').classList.add('hidden');
   }
@@ -285,7 +314,7 @@ const openModal = (id) => modalCtrl.openModal(id);
 const closeModal = (id) => modalCtrl.closeModal(id);
 
 function closeAllModals() {
-  for (const id of ['accountModal', 'settingsModal', 'confirmModal', 'reauthModal']) {
+  for (const id of ['accountModal', 'settingsModal', 'confirmModal', 'reauthModal', 'recoveryKeyModal']) {
     closeModal(id);
   }
 }
@@ -383,14 +412,15 @@ function startClipboardCountdown(deadline) {
   state.clipboardCountdownId = setInterval(update, 500);
 }
 
-async function copyCodeToClipboard(code) {
+/** Copy a code or key, and clear it later as set in Security. */
+async function copySecretToClipboard(text, doneText = 'Copied') {
   try {
-    await navigator.clipboard.writeText(code);
+    await navigator.clipboard.writeText(text);
   } catch {
     showToast('Clipboard write failed');
     return false;
   }
-  showToast('Copied');
+  showToast(doneText);
   const secs = Number(state.settings.clipboardClearSeconds ?? 30);
   if (secs > 0) {
     const deadline = Date.now() + secs * 1000;
@@ -420,37 +450,196 @@ function lockLocally() {
   // The PIN may have been removed or used up meanwhile, so ask the worker which form to show.
   sendMsg({ type: 'VAULT_STATUS' })
     .then((status) => {
-      if (!state.locked || !status?.pin) return;
-      const changed = Boolean(status.pin.ready) !== Boolean(state.pin?.ready);
-      state.pin = status.pin;
+      if (!state.locked) return;
+      const pinChanged = Boolean(status?.pin?.ready) !== Boolean(state.pin?.ready);
+      const couldRecover = canRecover();
+      if (status?.pin) state.pin = status.pin;
+      if (status?.recovery) state.recovery = status.recovery;
+      const recChanged = canRecover() !== couldRecover;
+      if (status?.settings) state.settings = { ...DEFAULT_SETTINGS, ...status.settings };
       // Re-render only when the form must change, so typed digits and open dialogs are kept.
-      if (changed) showLockView();
+      if (pinChanged) showLockView();
+      else if (recChanged) {
+        el('openRecoveryBtn').classList.toggle('hidden', !canRecover() || !el('recoveryForm').classList.contains('hidden'));
+      }
     })
     .catch(() => {});
 }
 
-/** Show the lock screen with the PIN form when a PIN can unlock now, else the master password form. */
-function showLockView({ preferPassword = false } = {}) {
-  const usePin = Boolean(state.pin?.ready) && !preferPassword;
+/** A new key that was saved but not confirmed yet also opens the vault. */
+function canRecover() {
+  return Boolean(state.recovery?.set || state.recovery?.pending);
+}
+
+/** Show the lock screen with the PIN form when a PIN can unlock now, else master password or recovery. */
+function showLockView({ preferPassword = false, mode = 'auto' } = {}) {
+  const effectiveMode = preferPassword ? 'password' : mode;
+  const showRecovery = effectiveMode === 'recovery' && canRecover();
+  const usePin = !showRecovery && effectiveMode !== 'password' && Boolean(state.pin?.ready);
+  const showPassword = !showRecovery && !usePin;
+
   el('unlockPassword').value = '';
   el('unlockPin').value = '';
+  el('recoveryKeyInput').value = '';
+  el('recoveryNewPw').value = '';
+  el('recoveryNewPwConfirm').value = '';
+  el('recoveryNewHint').value = '';
+  resetPasswordToggle(el('unlockPassword'), 'password');
+  resetPasswordToggle(el('recoveryNewPw'), 'password');
+  resetPasswordToggle(el('recoveryNewPwConfirm'), 'password');
+
   el('unlockError').classList.add('hidden');
   el('pinUnlockError').classList.add('hidden');
+  el('recoveryError').classList.add('hidden');
+  el('lockHintBox').classList.add('hidden');
+  el('lockHintBox').textContent = '';
+
+  const hasHint = Boolean(state.settings.passwordHint);
+  el('showHintBtn').classList.toggle('hidden', !hasHint);
+  el('showHintBtn').textContent = 'Show hint';
+
   el('pinLockForm').classList.toggle('hidden', !usePin);
-  el('lockForm').classList.toggle('hidden', usePin);
-  el('usePinBtn').classList.toggle('hidden', usePin || !state.pin?.ready);
-  el('lockSubtitle').textContent = usePin
-    ? 'Enter your PIN to view your 2FA codes.'
-    : 'Enter your master password to view your 2FA codes.';
+  el('lockForm').classList.toggle('hidden', !showPassword);
+  el('recoveryForm').classList.toggle('hidden', !showRecovery);
+  el('usePinBtn').classList.toggle('hidden', !showPassword || !state.pin?.ready);
+  el('openRecoveryBtn').classList.toggle('hidden', showRecovery || !canRecover());
+
+  if (showRecovery) {
+    el('lockSubtitle').textContent = 'Enter your Recovery Key to set a new master password.';
+  } else if (usePin) {
+    el('lockSubtitle').textContent = 'Enter your PIN to view your 2FA codes.';
+  } else if (state.pin?.set && !state.pin?.ready) {
+    // Chrome restarted, the extension updated, or five wrong PINs were entered.
+    el('lockSubtitle').textContent = 'Enter your master password once. After that, your PIN works again.';
+  } else {
+    el('lockSubtitle').textContent = 'Enter your master password to view your 2FA codes.';
+  }
+
   showView('lock');
-  setTimeout(() => el(usePin ? 'unlockPin' : 'unlockPassword').focus(), 20);
+  const focusId = showRecovery ? 'recoveryKeyInput' : usePin ? 'unlockPin' : 'unlockPassword';
+  setTimeout(() => el(focusId).focus(), 20);
+}
+
+function updateQuickAccessBanner() {
+  const banner = el('quickAccessBanner');
+  if (!banner) return;
+  let dismissed = false;
+  try {
+    dismissed = localStorage.getItem(QUICK_BANNER_DISMISS_KEY) === '1';
+  } catch {
+    dismissed = false;
+  }
+  const needsPin = !state.pin?.set;
+  const unfinishedKey = Boolean(state.recovery?.pending);
+  const needsRecovery = unfinishedKey || !state.recovery?.set;
+  const show = state.initialized && !state.locked && !dismissed && (needsPin || needsRecovery);
+  banner.classList.toggle('hidden', !show);
+  el('quickRecoveryBtn').classList.toggle('hidden', !needsRecovery);
+  el('quickRecoveryBtn').textContent = unfinishedKey ? 'Finish Recovery Key' : 'Save Recovery Key';
+  el('quickPinBtn').classList.toggle('hidden', !needsPin);
+}
+
+/** Fill both fields and show the whole phrase below them, because it is longer than the field. */
+function fillGeneratedPassphrase(pwInputId, confirmInputId) {
+  const phrase = generatePassphrase();
+  el(pwInputId).value = phrase;
+  el(confirmInputId).value = phrase;
+  const box = document.querySelector(`[data-passphrase-for="${pwInputId}"]`);
+  box.querySelector('strong').textContent = phrase;
+  box.classList.remove('hidden');
+  box.scrollIntoView({ block: 'nearest' });
+}
+
+function hidePassphrases() {
+  for (const box of document.querySelectorAll('[data-passphrase-for]')) {
+    box.classList.add('hidden');
+    box.querySelector('strong').textContent = '';
+  }
+}
+
+/**
+ * Check the hint before sending a form, so that a bad hint does not discard the password just typed.
+ * @returns {boolean} False when the hint gives the password away. The error is shown and the hint is selected.
+ */
+function checkNewHint(hintInputId, errorId, password) {
+  const problem = passwordHintError(el(hintInputId).value, password);
+  if (!problem) return true;
+  showInlineError(errorId, problem);
+  el(hintInputId).focus();
+  el(hintInputId).select();
+  return false;
+}
+
+function renderRecoverySettings() {
+  const { set = false, pending = false } = state.recovery || {};
+  let text = 'Off. Without a Recovery Key or backup, a forgotten master password cannot be recovered.';
+  if (pending) text = `Not finished. Enter your new Recovery Key to confirm that you saved it.${set ? ' Your old key works until then.' : ''}`;
+  else if (set) text = 'On. Your saved Recovery Key can reset a forgotten master password.';
+  let button = 'Set up Recovery Key';
+  if (pending) button = 'Lost it? Make Another';
+  else if (set) button = 'Generate New Recovery Key';
+  el('recoveryStatusText').textContent = text;
+  el('setupRecoveryKeyBtn').textContent = button;
+  el('recoveryConfirmForm').classList.toggle('hidden', !pending);
+  el('removeRecoveryKeyBtn').classList.toggle('hidden', !set && !pending);
+}
+
+function setRecoveryState(recovery) {
+  state.recovery = { set: false, pending: false, ...recovery };
+  renderRecoverySettings();
+  updateQuickAccessBanner();
+  updateAdvisorBadge();
+}
+
+function openRecoveryKeyModal(keyText) {
+  state.generatedRecoveryKey = keyText;
+  el('recoveryKeyDisplay').textContent = keyText;
+  el('recoveryKeyNote').textContent = state.recovery?.set
+    ? 'Your old key keeps working until you press the button below.'
+    : 'Press the button below after you save the key.';
+  openModal('recoveryKeyModal');
+}
+
+/**
+ * Turn on a new Recovery Key once the user has saved it.
+ * @returns {Promise<string>} Why it was not turned on, or '' when it was (or when the vault locked).
+ */
+async function confirmRecoveryKey(recoveryKey, button) {
+  button.disabled = true;
+  try {
+    const res = await sendMsg({ type: 'VAULT_CONFIRM_RECOVERY_KEY', recoveryKey });
+    if (res?.locked) { lockLocally(); return ''; }
+    if (res?.recovery) setRecoveryState(res.recovery);
+    if (!res?.ok) return res?.error || 'Could not turn on the Recovery Key.';
+    showToast('Recovery Key is on');
+    return '';
+  } catch (err) {
+    return err?.message || 'Could not turn on the Recovery Key.';
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function startRecoveryKeySetup() {
+  const { verified, result } = await runWithMasterPassword(
+    { reason: 'Verify your master password to create a Recovery Key.', fresh: true },
+    async (pw) => sendMsg({ type: 'VAULT_CREATE_RECOVERY_KEY', password: pw })
+  );
+  if (!verified) return;
+  if (!result?.ok) {
+    if (result?.locked) { lockLocally(); return; }
+    showToast(result?.error || 'Could not create Recovery Key');
+    return;
+  }
+  setRecoveryState(result.recovery);
+  openRecoveryKeyModal(result.recoveryKey);
 }
 
 function renderPinSettings() {
   const pin = state.pin || {};
   let text = 'Off. You unlock with your master password only.';
   if (pin.set && pin.ready) text = 'On. Use your PIN to unlock until Chrome closes.';
-  else if (pin.set) text = 'On, but your next unlock needs the master password (Chrome restarted or too many wrong PINs). The PIN works again after that.';
+  else if (pin.set) text = 'On, but your next unlock needs the master password. The PIN works again after that.';
   el('pinStatusText').textContent = text;
   el('pinSetupSummary').textContent = pin.set ? 'Change PIN' : 'Set up PIN';
   el('removePinBtn').classList.toggle('hidden', !pin.set);
@@ -757,7 +946,9 @@ function renderAccountList() {
 
     const resolveAccountCode = async () => {
       let entry = state.currentCodes.get(acc.id);
-      if (!entry?.code) {
+      const current = () => isCurrentCode(entry, acc.period || 30,
+        Date.now() + Number(state.settings.timeOffsetSeconds || 0) * 1000);
+      if (!current()) {
         const res = await sendMsg({ type: 'VAULT_GET_CODES', ids: [acc.id] }).catch(() => null);
         if (res?.locked) { lockLocally(); return null; }
         if (res?.ok && res.codes?.[acc.id]) {
@@ -765,7 +956,11 @@ function renderAccountList() {
           state.currentCodes.set(acc.id, entry);
         }
       }
-      return entry?.code ? entry : null;
+      if (!current()) {
+        showToast('Code unavailable. Try again.');
+        return null;
+      }
+      return entry;
     };
 
     const revealTemporarily = (entry) => {
@@ -794,7 +989,7 @@ function renderAccountList() {
       const entry = await resolveAccountCode();
       if (!entry) return;
       revealTemporarily(entry);
-      if (await copyCodeToClipboard(entry.code)) {
+      if (await copySecretToClipboard(entry.code)) {
         li.classList.add('copied');
         setTimeout(() => li.classList.remove('copied'), 450);
       }
@@ -1339,6 +1534,13 @@ function computeAdvisorChecks() {
   checks.push(Number(state.settings.autoLockMinutes ?? 5) === 0
     ? { lvl: 'warn', badge: 'Warning', title: 'Idle auto-lock disabled', detail: 'Enable 1–30 min timeout in Security.' }
     : { lvl: 'ok', badge: 'Pass', title: `Idle auto-lock (${state.settings.autoLockMinutes} min)`, detail: 'Session key stays in memory only.' });
+  if (state.recovery?.pending) {
+    checks.push({ lvl: 'warn', badge: 'Warning', title: 'Recovery Key not finished', detail: 'Enter your new Recovery Key in Security to confirm that you saved it.' });
+  } else {
+    checks.push(!state.recovery?.set
+      ? { lvl: 'warn', badge: 'Tip', title: 'No Recovery Key set', detail: 'Create one in Security so a forgotten master password will not lock you out.' }
+      : { lvl: 'ok', badge: 'Pass', title: 'Recovery Key active', detail: 'Can reset a forgotten master password offline.' });
+  }
   checks.push(!state.settings.lastBackupAt && state.accounts.length
     ? { lvl: 'warn', badge: 'Tip', title: 'No encrypted backup yet', detail: 'Use Menu → Backup & Restore to save an encrypted .authbackup.' }
     : { lvl: 'ok', badge: 'Pass', title: state.settings.lastBackupAt ? 'Encrypted backup recorded' : 'Backup ready', detail: state.settings.lastBackupAt ? new Date(state.settings.lastBackupAt).toLocaleString() : 'Vault initialized.' });
@@ -1353,6 +1555,7 @@ function updateAdvisorBadge() {
 }
 
 function showOptionsMenu() {
+  clearSensitiveFields('settingsModal');
   clearInterval(state.clockTimerId);
   state.clockTimerId = null;
   state.activeOptionPanel = null;
@@ -1404,11 +1607,21 @@ async function openOptionPanel(key) {
   } else if (key === 'security') {
     el('autoLockSelect').value = String(state.settings.autoLockMinutes ?? 5);
     el('clipboardClearSelect').value = String(state.settings.clipboardClearSeconds ?? 30);
+    el('settingsHintInput').value = state.settings.passwordHint || '';
     el('newMasterPw').value = '';
     el('newMasterPwConfirm').value = '';
+    renderRecoverySettings();
     renderPinSettings();
     sendMsg({ type: 'VAULT_STATUS' })
-      .then((status) => { if (status?.pin && state.activeOptionPanel === 'security') { state.pin = status.pin; renderPinSettings(); } })
+      .then((status) => {
+        if (state.activeOptionPanel !== 'security') return;
+        if (status?.pin) { state.pin = status.pin; renderPinSettings(); }
+        if (status?.recovery) { state.recovery = status.recovery; renderRecoverySettings(); }
+        if (status?.settings) {
+          state.settings = { ...DEFAULT_SETTINGS, ...status.settings };
+          el('settingsHintInput').value = state.settings.passwordHint || '';
+        }
+      })
       .catch(() => {});
   } else if (key === 'clock') {
     updateClockPreview();
@@ -1421,7 +1634,7 @@ async function openOptionPanel(key) {
     el('maskCodesCheckbox').checked = state.settings.maskCodes !== false;
     el('autoMaskAfterCopyCheckbox').checked = state.settings.autoMaskAfterCopy !== false;
   } else if (key === 'feedback') {
-    const m = chrome.runtime?.getManifest ? chrome.runtime.getManifest() : { name: 'Tick2FA', version: '1.0.1', manifest_version: 3 };
+    const m = chrome.runtime?.getManifest ? chrome.runtime.getManifest() : { name: 'Tick2FA', version: '1.0.0', manifest_version: 3 };
     el('feedbackDiagnosticsText').value = JSON.stringify({ app: m.name, version: m.version, mv: m.manifest_version, accounts: state.accounts.length, autoLockMin: state.settings.autoLockMinutes, maskCodes: state.settings.maskCodes, csp: "connect-src 'none'" }, null, 2);
   } else if (key === 'translate') {
     el('languageSelect').value = state.settings.language || 'en';
@@ -1429,7 +1642,7 @@ async function openOptionPanel(key) {
     const m = chrome.runtime?.getManifest ? chrome.runtime.getManifest() : null;
     if (m) {
       el('aboutName').textContent = m.name || 'Tick2FA';
-      el('aboutVersion').textContent = m.version || '1.0.1';
+      el('aboutVersion').textContent = m.version || '1.0.0';
       if (el('aboutAuthor') && m.author) el('aboutAuthor').textContent = m.author;
     }
   }
@@ -1565,12 +1778,15 @@ function wireEvents() {
       const reason = nextMask
         ? 'Verify your master password to enable code masking.'
         : 'Verify your master password to disable code masking.';
+      const pinReason = nextMask
+        ? 'Enter your PIN to enable code masking.'
+        : 'Enter your PIN to disable code masking.';
       const { verified, result } = await runWithMasterPassword(
-        { reason, fresh: !nextMask },
-        async (pw) => sendMsg({
+        { reason, pinReason, fresh: !nextMask, allowPin: true },
+        async (pw, auth) => sendMsg({
           type: 'SETTINGS_UPDATE',
           maskCodes: nextMask,
-          ...(pw ? { password: pw } : {}),
+          ...(auth || (pw ? { password: pw } : {})),
         })
       );
       if (!verified) return;
@@ -1588,24 +1804,43 @@ function wireEvents() {
     }
   });
 
+  el('setupGenPassphraseBtn').addEventListener('click', () => {
+    fillGeneratedPassphrase('setupPassword', 'setupPasswordConfirm');
+    el('setupStrengthFill').className = 'strength-fill strong';
+    el('setupStrengthLabel').textContent = 'Strong passphrase';
+  });
+  el('changeGenPassphraseBtn').addEventListener('click', () => fillGeneratedPassphrase('newMasterPw', 'newMasterPwConfirm'));
+  el('recoveryGenPassphraseBtn').addEventListener('click', () => fillGeneratedPassphrase('recoveryNewPw', 'recoveryNewPwConfirm'));
+  // Typing something else means the shown phrase is no longer the password.
+  for (const id of ['setupPassword', 'newMasterPw', 'recoveryNewPw']) el(id).addEventListener('input', hidePassphrases);
+
   el('setupForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const pw = el('setupPassword').value;
     const cf = el('setupPasswordConfirm').value;
-    el('setupPassword').value = '';
-    el('setupPasswordConfirm').value = '';
+    const hint = el('setupHint').value.trim();
     const err = el('setupError');
     err.classList.add('hidden');
     const problem = newMasterPasswordError(pw) || (pw !== cf ? 'Passwords do not match.' : null);
+    if (!problem && !checkNewHint('setupHint', 'setupError', pw)) return;
+    el('setupPassword').value = '';
+    el('setupPasswordConfirm').value = '';
+    resetPasswordToggle(el('setupPassword'), 'password');
+    resetPasswordToggle(el('setupPasswordConfirm'), 'password');
+    hidePassphrases();
     if (problem) {
       err.textContent = problem;
       err.classList.remove('hidden'); triggerShake(el('setupForm')); return;
     }
+    el('setupHint').value = '';
     try {
-      const res = await sendMsg({ type: 'VAULT_SETUP', password: pw });
+      const res = await sendMsg({ type: 'VAULT_SETUP', password: pw, passwordHint: hint });
       if (!res?.ok) { err.textContent = res?.error || 'Setup failed.'; err.classList.remove('hidden'); return; }
       state.initialized = true; state.locked = false; state.accounts = [];
-      await refreshActiveTabHost(); showView('main'); renderAccountList(); startTotpTicker();
+      state.pin = { set: false, ready: false, attemptsLeft: 0 };
+      state.recovery = { set: false, pending: false };
+      if (res.settings) state.settings = { ...DEFAULT_SETTINGS, ...res.settings };
+      await refreshActiveTabHost(); showView('main'); updateQuickAccessBanner(); renderAccountList(); startTotpTicker();
     } catch (e2) {
       err.textContent = e2?.message || 'Setup failed.';
       err.classList.remove('hidden');
@@ -1627,11 +1862,12 @@ function wireEvents() {
         err.textContent = res?.error || 'Incorrect master password.';
         err.classList.remove('hidden'); triggerShake(el('lockForm')); pwInput.focus(); return;
       }
-      // The master password re-arms a PIN that Chrome restarting or wrong guesses had turned off.
-      if (state.pin?.set) state.pin = { ...state.pin, ready: true, attemptsLeft: 5 };
+      if (res.pin) state.pin = res.pin;
+      else if (state.pin?.set) state.pin = { ...state.pin, ready: true, attemptsLeft: 5 };
+      if (res.recovery) state.recovery = res.recovery;
       state.locked = false; state.accounts = res.accounts || [];
       state.currentCodes.clear();
-      await refreshActiveTabHost(); showView('main'); renderAccountList(); startTotpTicker();
+      await refreshActiveTabHost(); showView('main'); updateQuickAccessBanner(); renderAccountList(); startTotpTicker();
     } catch (e2) {
       err.textContent = e2?.message || 'Unlock failed.';
       err.classList.remove('hidden');
@@ -1666,7 +1902,7 @@ function wireEvents() {
       }
       state.locked = false; state.accounts = res.accounts || [];
       state.currentCodes.clear();
-      await refreshActiveTabHost(); showView('main'); renderAccountList(); startTotpTicker();
+      await refreshActiveTabHost(); showView('main'); updateQuickAccessBanner(); renderAccountList(); startTotpTicker();
     } catch (e2) {
       err.textContent = e2?.message || 'Unlock failed.';
       err.classList.remove('hidden');
@@ -1677,6 +1913,197 @@ function wireEvents() {
   });
   el('useMasterPasswordBtn').addEventListener('click', () => showLockView({ preferPassword: true }));
   el('usePinBtn').addEventListener('click', () => showLockView());
+
+  el('showHintBtn').addEventListener('click', () => {
+    const box = el('lockHintBox');
+    const showing = !box.classList.contains('hidden');
+    if (showing) {
+      box.classList.add('hidden');
+      box.textContent = '';
+      el('showHintBtn').textContent = 'Show hint';
+    } else {
+      box.textContent = `Hint: ${state.settings.passwordHint || ''}`;
+      box.classList.remove('hidden');
+      el('showHintBtn').textContent = 'Hide hint';
+    }
+  });
+
+  el('openRecoveryBtn').addEventListener('click', () => showLockView({ mode: 'recovery' }));
+  el('recoveryBackBtn').addEventListener('click', () => showLockView({ mode: 'password' }));
+
+  el('recoveryForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const keyVal = el('recoveryKeyInput').value;
+    const newPw = el('recoveryNewPw').value;
+    const cf = el('recoveryNewPwConfirm').value;
+    const hint = el('recoveryNewHint').value.trim();
+    const err = el('recoveryError');
+    const btn = el('recoverySubmitBtn');
+    err.classList.add('hidden');
+
+    const problem = newMasterPasswordError(newPw) || (newPw !== cf ? 'New master passwords do not match.' : null);
+    if (problem) {
+      err.textContent = problem;
+      err.classList.remove('hidden');
+      triggerShake(el('recoveryForm'));
+      return;
+    }
+    if (!checkNewHint('recoveryNewHint', 'recoveryError', newPw)) return;
+
+    // What was typed stays until this works or the form closes: a 24-character key is easy to mistype.
+    btn.disabled = true;
+    btn.textContent = 'Recovering...';
+    try {
+      const res = await sendMsg({
+        type: 'VAULT_RECOVER_WITH_KEY',
+        recoveryKey: keyVal,
+        newPassword: newPw,
+        passwordHint: hint,
+      });
+      if (!res?.ok) {
+        err.textContent = res?.error || 'Could not recover vault.';
+        err.classList.remove('hidden');
+        triggerShake(el('recoveryForm'));
+        return;
+      }
+      for (const id of ['recoveryKeyInput', 'recoveryNewPw', 'recoveryNewPwConfirm', 'recoveryNewHint']) el(id).value = '';
+      state.locked = false;
+      state.accounts = res.accounts || [];
+      state.pin = res.pin || { set: false, ready: false, attemptsLeft: 0 };
+      state.recovery = res.recovery || { set: true, pending: false };
+      if (res.settings) state.settings = { ...DEFAULT_SETTINGS, ...res.settings };
+      state.currentCodes.clear();
+      await refreshActiveTabHost();
+      showView('main');
+      updateQuickAccessBanner();
+      renderAccountList();
+      startTotpTicker();
+      showToast(res.newerKeyDropped
+        ? 'Master password reset. Keep the Recovery Key you just used: the newer one you had not finished no longer works.'
+        : 'Master password reset — vault unlocked');
+    } catch (e2) {
+      err.textContent = e2?.message || 'Recovery failed.';
+      err.classList.remove('hidden');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Reset Master Password & Unlock';
+    }
+  });
+
+  el('dismissQuickBannerBtn').addEventListener('click', () => {
+    try { localStorage.setItem(QUICK_BANNER_DISMISS_KEY, '1'); } catch {}
+    updateQuickAccessBanner();
+  });
+  el('quickRecoveryBtn').addEventListener('click', async () => {
+    openModal('settingsModal');
+    await openOptionPanel('security');
+    if (state.recovery?.pending) setTimeout(() => el('recoveryConfirmInput').focus(), 20);
+    else await startRecoveryKeySetup();
+  });
+  el('quickPinBtn').addEventListener('click', async () => {
+    openModal('settingsModal');
+    await openOptionPanel('security');
+    el('pinSetupDetails').open = true;
+    setTimeout(() => el('newPin').focus(), 20);
+  });
+
+  el('setupRecoveryKeyBtn').addEventListener('click', () => startRecoveryKeySetup());
+  el('recoveryConfirmForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    showInlineError('recoveryConfirmError', '');
+    const problem = await confirmRecoveryKey(el('recoveryConfirmInput').value, el('recoveryConfirmBtn'));
+    if (problem) showInlineError('recoveryConfirmError', problem);
+    else el('recoveryConfirmInput').value = '';
+  });
+  el('removeRecoveryKeyBtn').addEventListener('click', async () => {
+    if (!(await askConfirm({
+      title: 'Remove Recovery Key?',
+      message: 'Without a Recovery Key or backup, a forgotten master password cannot be recovered.',
+      okLabel: 'Remove Key',
+    }))) return;
+    const { verified, result } = await runWithMasterPassword(
+      { reason: 'Verify your master password to remove the Recovery Key.', fresh: true },
+      async (pw) => sendMsg({ type: 'VAULT_REMOVE_RECOVERY_KEY', password: pw })
+    );
+    if (!verified) return;
+    if (!result?.ok) {
+      if (result?.locked) { lockLocally(); return; }
+      showToast(result?.error || 'Could not remove Recovery Key');
+      return;
+    }
+    setRecoveryState(result.recovery);
+    showToast('Recovery Key removed');
+  });
+
+  el('copyRecoveryKeyBtn').addEventListener('click', async () => {
+    if (!state.generatedRecoveryKey) return;
+    // The countdown banner is behind this dialog, so say here how long the key stays on the clipboard.
+    const secs = Number(state.settings.clipboardClearSeconds ?? 30);
+    await copySecretToClipboard(state.generatedRecoveryKey, secs > 0 ? `Copied for ${secs} seconds` : 'Copied. Clear the clipboard after saving it.');
+  });
+  el('downloadRecoveryKeyBtn').addEventListener('click', () => {
+    if (!state.generatedRecoveryKey) return;
+    const body = [
+      'Tick2FA Offline Recovery Key',
+      '===========================',
+      '',
+      `Recovery Key: ${state.generatedRecoveryKey}`,
+      `Created: ${new Date().toISOString()}`,
+      '',
+      'Keep this file somewhere safe and private (for example a password manager or printed copy).',
+      'Anyone with this key can reset your Tick2FA master password.',
+      'It stops working when you turn on a newer Recovery Key or change your master password.',
+      'To use it: open Tick2FA -> Forgot password? Use Recovery Key.',
+      '',
+    ].join('\n');
+    const blob = new Blob([body], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `tick2fa-recovery-key-${new Date().toISOString().slice(0, 10)}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    showToast('Recovery key file downloaded');
+  });
+  el('recoveryKeyDoneBtn').addEventListener('click', async () => {
+    showInlineError('recoveryKeyError', '');
+    const problem = await confirmRecoveryKey(state.generatedRecoveryKey, el('recoveryKeyDoneBtn'));
+    if (problem) showInlineError('recoveryKeyError', problem);
+    else closeModal('recoveryKeyModal');
+  });
+
+  el('settingsHintInput').addEventListener('input', () => showInlineError('hintError', ''));
+  el('saveHintBtn').addEventListener('click', async () => {
+    showInlineError('hintError', '');
+    const nextHint = el('settingsHintInput').value.trim();
+    // A new hint is compared with the master password, so that must be typed. Clearing the hint is a normal setting.
+    const { verified, result } = await runWithMasterPassword(
+      nextHint
+        ? { reason: 'Enter your master password so the new hint can be checked against it.', fresh: true }
+        : {
+            reason: 'Verify your master password to clear your password hint.',
+            pinReason: 'Enter your PIN to clear your password hint.',
+            fresh: false,
+            allowPin: true,
+          },
+      async (pw, auth) => sendMsg({
+        type: 'SETTINGS_UPDATE',
+        passwordHint: nextHint,
+        ...(auth || (pw ? { password: pw } : {})),
+      })
+    );
+    if (!verified) return;
+    if (!result?.ok) {
+      if (result?.locked) { lockLocally(); return; }
+      showInlineError('hintError', result?.error || 'Could not save hint');
+      return;
+    }
+    state.settings.passwordHint = result.settings?.passwordHint ?? nextHint;
+    el('settingsHintInput').value = state.settings.passwordHint;
+    showToast(state.settings.passwordHint ? 'Password hint saved' : 'Password hint cleared');
+  });
 
   el('pinSetupForm').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -1700,6 +2127,8 @@ function wireEvents() {
       }
       state.pin = result.pin || { set: true, ready: true, attemptsLeft: 5 };
       renderPinSettings();
+      updateQuickAccessBanner();
+      updateAdvisorBadge();
       el('pinSetupDetails').open = false;
       showToast('PIN saved. Keep your master password safe: you still need it.');
     } catch (e2) {
@@ -1717,6 +2146,8 @@ function wireEvents() {
       if (!res?.ok) { showToast(res?.error || 'Could not remove the PIN'); return; }
       state.pin = res.pin || { set: false, ready: false, attemptsLeft: 0 };
       renderPinSettings();
+      updateQuickAccessBanner();
+      updateAdvisorBadge();
       showToast('PIN removed');
     } catch (e2) {
       showToast(e2?.message || 'Could not remove the PIN');
@@ -1730,7 +2161,10 @@ function wireEvents() {
       if (!res?.ok) { showToast(res?.error || 'Reset failed'); return; }
       state.initialized = false; state.locked = true; state.accounts = [];
       state.pin = { set: false, ready: false, attemptsLeft: 0 };
+      state.recovery = { set: false, pending: false };
+      state.settings = { ...DEFAULT_SETTINGS };
       state.currentCodes.clear();
+      try { localStorage.removeItem(QUICK_BANNER_DISMISS_KEY); } catch {}
       showView('setup'); showToast('Vault reset');
     } catch (e2) {
       showToast(e2?.message || 'Reset failed');
@@ -1835,10 +2269,10 @@ function wireEvents() {
       if (secret) {
         const out = await runWithMasterPassword(
           { reason: 'Verify your master password to update the secret key.', fresh: false },
-          async (pw) => sendMsg({
+          async (pw, auth) => sendMsg({
             type: 'VAULT_UPDATE_ACCOUNT',
             account: { id, issuer, name, secret, algorithm, digits, period },
-            ...(pw ? { password: pw } : {}),
+            ...(auth || (pw ? { password: pw } : {})),
           })
         );
         if (!out.verified) return;
@@ -1884,7 +2318,7 @@ function wireEvents() {
   document.querySelectorAll('[data-option-panel]').forEach((b) => b.addEventListener('click', () => openOptionPanel(b.getAttribute('data-option-panel'))));
   el('optionsBackBtn').addEventListener('click', showOptionsMenu);
 
-  const guardedSetting = (elId, key, reason, transform = (v) => v) => {
+  const guardedSetting = (elId, key, reason, pinReason, transform = (v) => v) => {
     el(elId).addEventListener('change', async (e) => {
       const prev = state.settings[key];
       const next = transform(e.target.type === 'checkbox' ? e.target.checked : e.target.value);
@@ -1899,11 +2333,11 @@ function wireEvents() {
         (key === 'maskCodes' && next === false);
 
       const { verified, result } = await runWithMasterPassword(
-        { reason, fresh: needsFresh },
-        async (pw) => sendMsg({
+        { reason, pinReason, fresh: needsFresh, allowPin: true },
+        async (pw, auth) => sendMsg({
           type: 'SETTINGS_UPDATE',
           [key]: next,
-          ...(pw ? { password: pw } : {}),
+          ...(auth || (pw ? { password: pw } : {})),
         })
       );
       if (!verified) { revert(); return; }
@@ -1921,10 +2355,10 @@ function wireEvents() {
     });
   };
 
-  guardedSetting('autoLockSelect', 'autoLockMinutes', 'Verify master password to change idle auto-lock.', Number);
-  guardedSetting('clipboardClearSelect', 'clipboardClearSeconds', 'Verify master password to change clipboard clear delay.', Number);
-  guardedSetting('maskCodesCheckbox', 'maskCodes', 'Verify master password to change code masking.', Boolean);
-  guardedSetting('autoMaskAfterCopyCheckbox', 'autoMaskAfterCopy', 'Verify master password to change auto-masking.', Boolean);
+  guardedSetting('autoLockSelect', 'autoLockMinutes', 'Verify master password to change idle auto-lock.', 'Enter your PIN to change idle auto-lock.', Number);
+  guardedSetting('clipboardClearSelect', 'clipboardClearSeconds', 'Verify master password to change clipboard clear delay.', 'Enter your PIN to change clipboard clear delay.', Number);
+  guardedSetting('maskCodesCheckbox', 'maskCodes', 'Verify master password to change code masking.', 'Enter your PIN to change code masking.', Boolean);
+  guardedSetting('autoMaskAfterCopyCheckbox', 'autoMaskAfterCopy', 'Verify master password to change auto-masking.', 'Enter your PIN to change auto-masking.', Boolean);
 
   el('settingsLockNowBtn').addEventListener('click', async () => { await sendMsg({ type: 'VAULT_LOCK' }); lockLocally(); });
   el('themeSelect').addEventListener('change', (e) => {
@@ -1946,8 +2380,17 @@ function wireEvents() {
   const applyClockOffsetWithAuth = async (nextOffset) => {
     if (nextOffset === (state.settings.timeOffsetSeconds || 0)) return true;
     const { verified, result } = await runWithMasterPassword(
-      { reason: 'Verify your master password to change the TOTP clock offset.', fresh: true },
-      async (pw) => sendMsg({ type: 'SETTINGS_UPDATE', timeOffsetSeconds: nextOffset, password: pw })
+      {
+        reason: 'Verify your master password to change the TOTP clock offset.',
+        pinReason: 'Enter your PIN to change the TOTP clock offset.',
+        fresh: true,
+        allowPin: true,
+      },
+      async (pw, auth) => sendMsg({
+        type: 'SETTINGS_UPDATE',
+        timeOffsetSeconds: nextOffset,
+        ...(auth || (pw ? { password: pw } : {})),
+      })
     );
     if (!verified) return false;
     if (!result?.ok) {
@@ -1997,25 +2440,21 @@ function wireEvents() {
     e.preventDefault();
     const newPw = el('newMasterPw').value;
     const newPwConfirm = el('newMasterPwConfirm').value;
-    const st = el('settingsStatus');
-    st.className = 'inline-alert inline-alert-danger';
-    st.classList.add('hidden');
+    const passwordHint = el('newMasterHint').value.trim();
+    const clearPasswords = () => {
+      el('newMasterPw').value = '';
+      el('newMasterPwConfirm').value = '';
+      hidePassphrases();
+    };
+    showInlineError('changePasswordError', '');
 
-    const problem = newMasterPasswordError(newPw);
+    const problem = newMasterPasswordError(newPw) || (newPw !== newPwConfirm ? 'New master passwords do not match.' : null);
     if (problem) {
-      el('newMasterPw').value = '';
-      el('newMasterPwConfirm').value = '';
-      st.textContent = problem;
-      st.classList.remove('hidden');
+      clearPasswords();
+      showInlineError('changePasswordError', problem);
       return;
     }
-    if (newPw !== newPwConfirm) {
-      el('newMasterPw').value = '';
-      el('newMasterPwConfirm').value = '';
-      st.textContent = 'New master passwords do not match.';
-      st.classList.remove('hidden');
-      return;
-    }
+    if (!checkNewHint('newMasterHint', 'changePasswordError', newPw)) return;
 
     try {
       const { verified, result } = await runWithMasterPassword(
@@ -2024,25 +2463,34 @@ function wireEvents() {
           type: 'VAULT_CHANGE_PASSWORD',
           currentPassword,
           newPassword: newPw,
+          passwordHint,
         })
       );
       if (!verified) return;
 
       if (!result?.ok) {
         if (result?.locked) { lockLocally(); return; }
-        st.textContent = result?.error || 'Password update failed.';
-        st.classList.remove('hidden');
+        showInlineError('changePasswordError', result?.error || 'Password update failed.');
         return;
       }
 
+      // Update these first, so that the lock screen does not offer the old hint, PIN or Recovery Key.
+      state.pin = result.pin;
+      state.recovery = result.recovery;
+      state.settings = { ...DEFAULT_SETTINGS, ...result.settings };
+      if (result.hadRecoveryKey) {
+        try { localStorage.removeItem(QUICK_BANNER_DISMISS_KEY); } catch {}
+      }
       lockLocally();
-      showToast('Master password updated — unlock with your new password');
+      showToast(
+        result.hadRecoveryKey
+          ? 'Master password updated — unlock and create a new Recovery Key in Security'
+          : 'Master password updated — unlock with your new password'
+      );
     } catch (err) {
-      st.textContent = err?.message || 'Password update failed.';
-      st.classList.remove('hidden');
+      showInlineError('changePasswordError', err?.message || 'Password update failed.');
     } finally {
-      el('newMasterPw').value = '';
-      el('newMasterPwConfirm').value = '';
+      clearPasswords();
     }
   });
 
@@ -2061,8 +2509,10 @@ function wireEvents() {
     if (!result?.ok) { showToast(result?.error || 'Reset failed'); return; }
     state.initialized = false; state.locked = true; state.accounts = [];
     state.pin = { set: false, ready: false, attemptsLeft: 0 };
+    state.recovery = { set: false, pending: false };
     state.currentCodes.clear();
     state.settings = { ...DEFAULT_SETTINGS };
+    try { localStorage.removeItem(QUICK_BANNER_DISMISS_KEY); } catch {}
     applyTheme(state.settings.theme); applyScale(state.settings.uiScale); applyLanguage(state.settings.language);
     updateMaskToggleIcon();
     closeAllModals(); showView('setup'); showToast('Vault reset');
@@ -2083,6 +2533,7 @@ async function init() {
   state.initialized = Boolean(status.initialized);
   state.locked = Boolean(status.locked);
   state.pin = { set: false, ready: false, attemptsLeft: 0, ...(status.pin || {}) };
+  state.recovery = { set: false, pending: false, ...(status.recovery || {}) };
   state.settings = { ...DEFAULT_SETTINGS, ...(status.settings || {}) };
   applyTheme(state.settings.theme);
   applyScale(state.settings.uiScale);
@@ -2106,6 +2557,7 @@ async function init() {
   state.accounts = accRes.accounts || [];
   await refreshActiveTabHost();
   showView('main');
+  updateQuickAccessBanner();
   renderAccountList();
   startTotpTicker();
 }

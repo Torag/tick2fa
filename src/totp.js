@@ -177,3 +177,7 @@ export async function generateTOTP({
   });
   return { code, remainingSeconds, progress, counter };
 }
+
+export function isCurrentCode(entry, period, timestampMs) {
+  return Boolean(entry?.code) && String(entry.counter) === String(getTotpWindow(period, timestampMs).counter);
+}

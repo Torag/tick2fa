@@ -7,6 +7,7 @@ import { normalizePassword } from './crypto.js';
 
 export const MIN_MASTER_PASSWORD_LEN = 12;
 export const MAX_MASTER_PASSWORD_LEN = 256;
+const HINT_PIECE_LEN = 4;
 
 const COMMON_PASSWORDS = new Set([
   '123456789012', '1234567890123', '12345678901234', '000000000000',
@@ -106,6 +107,32 @@ export function newMasterPasswordError(password) {
     return `Master password must be at least ${MIN_MASTER_PASSWORD_LEN} characters (up to ${MAX_MASTER_PASSWORD_LEN}) and not blank.`;
   }
   return commonPasswordReason(pw);
+}
+
+/**
+ * The hint is saved unencrypted and shown on the lock screen, so it must not give the password away.
+ * It is refused when pieces of four or more characters taken from the hint, in any order, make up more
+ * than half of the password. Case, spaces and symbols are ignored in a second comparison.
+ * @param {string} hint
+ * @param {string} password
+ * @returns {string | null} Why the hint is refused, or null when it is accepted.
+ */
+export function passwordHintError(hint, password) {
+  const asTyped = (text) => normalizePassword(text).toLowerCase();
+  const lettersAndDigits = (text) => asTyped(text).replace(/[^\p{L}\p{M}\p{N}]+/gu, '');
+  for (const view of [asTyped, lettersAndDigits]) {
+    const secret = view(password);
+    const shown = view(hint);
+    const revealed = new Set();
+    for (let i = 0; i + HINT_PIECE_LEN <= secret.length; i += 1) {
+      if (!shown.includes(secret.slice(i, i + HINT_PIECE_LEN))) continue;
+      for (let k = i; k < i + HINT_PIECE_LEN; k += 1) revealed.add(k);
+    }
+    if (revealed.size > secret.length / 2) {
+      return 'This hint gives away too much of your password. Anyone using this computer can read the hint.';
+    }
+  }
+  return null;
 }
 
 /** A PIN for quick unlocking: 5 to 8 digits. It never replaces the master password. */

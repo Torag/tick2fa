@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { decodeBase32, encodeBase32, normalizeBase32 } from '../src/base32.js';
-import { generateTOTP, getTotpWindow } from '../src/totp.js';
+import { isCurrentCode, generateTOTP, getTotpWindow } from '../src/totp.js';
 
 // Official RFC 6238 Appendix B secrets (ASCII strings)
 const SECRET_SHA1 = new TextEncoder().encode('12345678901234567890');
@@ -89,4 +89,12 @@ test('TOTP window timing calculation', () => {
   const w3 = getTotpWindow(30, 30_000);
   assert.equal(w3.counter, 1n);
   assert.equal(w3.remainingSeconds, 30);
+});
+
+test('Cached codes expire exactly at rollover, including custom periods', () => {
+  const entry = { code: '123456', counter: '1' };
+  assert.equal(isCurrentCode(entry, 30, 59999), true);
+  assert.equal(isCurrentCode(entry, 30, 60000), false);
+  assert.equal(isCurrentCode(entry, 60, 60000), true);
+  assert.equal(isCurrentCode(null, 30, 59999), false);
 });

@@ -111,7 +111,10 @@
 
       <form id="setupForm" class="auth-card stack">
         <div class="field">
-          <label for="setupPassword">Master Password</label>
+          <div class="field-header-row">
+            <label for="setupPassword">Master Password</label>
+            <button type="button" id="setupGenPassphraseBtn" class="link-btn">Generate easy passphrase</button>
+          </div>
           <div class="input-with-btn">
             <input id="setupPassword" type="password" autocomplete="new-password" minlength="12" required placeholder="At least 12 characters" />
             <button type="button" class="eye-btn" data-toggle-pw="setupPassword" aria-label="Show password">
@@ -121,6 +124,10 @@
           <div class="strength-meter" aria-live="polite">
             <div class="strength-track"><div id="setupStrengthFill" class="strength-fill"></div></div>
             <span id="setupStrengthLabel" class="strength-label">Enter at least 12 characters</span>
+          </div>
+          <div class="passphrase-box hidden" data-passphrase-for="setupPassword">
+            <span>This is your new master password. Write it down now.</span>
+            <strong class="recovery-key-box" role="group" tabindex="0" aria-label="Generated passphrase"></strong>
           </div>
         </div>
 
@@ -134,7 +141,13 @@
           </div>
         </div>
 
-        <p class="inline-alert inline-alert-warn" id="masterPasswordAdvisory"><strong>Keep your master password safe.</strong> Write it down and keep it somewhere secure, or save it in a password manager. It cannot be recovered or reset: if you forget it, your accounts are lost unless you have a backup.</p>
+        <div class="field">
+          <label for="setupHint">Password Hint <span class="muted">(optional)</span></label>
+          <input id="setupHint" type="text" maxlength="80" autocomplete="off" placeholder="e.g. Childhood street + pet name" />
+          <span class="muted">Anyone using this computer can read the hint. Never write the password in it.</span>
+        </div>
+
+        <p class="inline-alert inline-alert-warn" id="masterPasswordAdvisory"><strong>Keep your master password safe.</strong> Write it down and keep it somewhere secure, or save it in a password manager. Without a Recovery Key or backup, a forgotten master password cannot be recovered.</p>
 
         <p id="setupError" class="inline-alert inline-alert-danger hidden" role="alert"></p>
         <button type="submit" class="btn btn-primary btn-lg btn-full">Create Encrypted Vault</button>
@@ -167,12 +180,15 @@
         </div>
         <p id="pinUnlockError" class="inline-alert inline-alert-danger hidden" role="alert"></p>
         <button type="submit" class="btn btn-primary btn-lg btn-full" id="pinUnlockSubmitBtn">Unlock with PIN</button>
-        <button type="button" id="useMasterPasswordBtn" class="link-btn">Use master password instead</button>
+        <button type="button" id="useMasterPasswordBtn" class="link-btn">Forgot PIN? Use master password</button>
       </form>
 
       <form id="lockForm" class="auth-card stack">
         <div class="field">
-          <label for="unlockPassword">Master Password</label>
+          <div class="field-header-row">
+            <label for="unlockPassword">Master Password</label>
+            <button type="button" id="showHintBtn" class="link-btn hidden">Show hint</button>
+          </div>
           <div class="input-with-btn">
             <input id="unlockPassword" type="password" autocomplete="current-password" required placeholder="Enter master password" />
             <button type="button" class="eye-btn" data-toggle-pw="unlockPassword" aria-label="Show password">
@@ -181,12 +197,53 @@
           </div>
         </div>
 
+        <p id="lockHintBox" class="inline-alert inline-alert-info hidden"></p>
         <p id="unlockError" class="inline-alert inline-alert-danger hidden" role="alert"></p>
         <button type="submit" class="btn btn-primary btn-lg btn-full" id="unlockSubmitBtn">Unlock</button>
         <button type="button" id="usePinBtn" class="link-btn hidden">Use PIN instead</button>
       </form>
 
-      <div class="auth-footer">
+      <form id="recoveryForm" class="auth-card stack hidden">
+        <div class="field">
+          <label for="recoveryKeyInput">Recovery Key</label>
+          <input id="recoveryKeyInput" type="text" autocomplete="off" spellcheck="false" required placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" />
+        </div>
+        <div class="field">
+          <div class="field-header-row">
+            <label for="recoveryNewPw">New Master Password</label>
+            <button type="button" id="recoveryGenPassphraseBtn" class="link-btn">Generate easy passphrase</button>
+          </div>
+          <div class="input-with-btn">
+            <input id="recoveryNewPw" type="password" autocomplete="new-password" minlength="12" maxlength="256" required placeholder="At least 12 characters" />
+            <button type="button" class="eye-btn" data-toggle-pw="recoveryNewPw" aria-label="Show new password">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+          <div class="passphrase-box hidden" data-passphrase-for="recoveryNewPw">
+            <span>This is your new master password. Write it down now.</span>
+            <strong class="recovery-key-box" role="group" tabindex="0" aria-label="Generated passphrase"></strong>
+          </div>
+        </div>
+        <div class="field">
+          <label for="recoveryNewPwConfirm">Confirm New Master Password</label>
+          <div class="input-with-btn">
+            <input id="recoveryNewPwConfirm" type="password" autocomplete="new-password" minlength="12" maxlength="256" required placeholder="Re-enter new password" />
+            <button type="button" class="eye-btn" data-toggle-pw="recoveryNewPwConfirm" aria-label="Show confirm password">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="recoveryNewHint">New Password Hint <span class="muted">(optional)</span></label>
+          <input id="recoveryNewHint" type="text" maxlength="80" autocomplete="off" placeholder="Replaces your old hint" />
+        </div>
+        <p id="recoveryError" class="inline-alert inline-alert-danger hidden" role="alert"></p>
+        <button type="submit" class="btn btn-primary btn-lg btn-full" id="recoverySubmitBtn">Reset Master Password &amp; Unlock</button>
+        <button type="button" id="recoveryBackBtn" class="link-btn">Back to unlock</button>
+      </form>
+
+      <div class="auth-footer stack-sm">
+        <button type="button" id="openRecoveryBtn" class="link-btn hidden">Forgot password? Use Recovery Key</button>
         <button type="button" id="forgotResetBtn" class="link-btn danger-text">Forgot password? Reset vault</button>
       </div>
     </main>
@@ -219,6 +276,18 @@
       </div>
 
       <div class="main-scroll">
+        <div id="quickAccessBanner" class="quick-access-banner hidden" role="region" aria-label="Easy unlock and recovery setup">
+          <div class="quick-access-head">
+            <strong>Make unlocking easier</strong>
+            <button type="button" id="dismissQuickBannerBtn" class="icon-btn btn-xs" title="Dismiss" aria-label="Dismiss quick setup tip">✕</button>
+          </div>
+          <p class="muted">Save a Recovery Key in case you forget your master password, or turn on a quick PIN.</p>
+          <div class="quick-access-actions">
+            <button type="button" id="quickRecoveryBtn" class="btn btn-secondary btn-xs">Save Recovery Key</button>
+            <button type="button" id="quickPinBtn" class="btn btn-secondary btn-xs">Set Quick PIN</button>
+          </div>
+        </div>
+
         <div id="loadingSkeleton" class="skeleton-list hidden" aria-hidden="true">
           <div class="skeleton-card"><div class="skeleton-circle"></div><div class="skeleton-lines"><div class="skeleton-line w60"></div><div class="skeleton-line w40"></div></div><div class="skeleton-code"></div></div>
           <div class="skeleton-card"><div class="skeleton-circle"></div><div class="skeleton-lines"><div class="skeleton-line w50"></div><div class="skeleton-line w70"></div></div><div class="skeleton-code"></div></div>
@@ -462,13 +531,40 @@
                 <span class="muted">Runs while the popup or Backup tab is open. If you close it first, the clipboard is cleared the next time you open Tick2FA. Anything else you copied in the meantime is cleared too.</span>
               </div>
 
+              <div class="field" id="recoverySettings" role="group" aria-labelledby="recoveryHeading">
+                <span class="field-label" id="recoveryHeading">Recovery Key</span>
+                <span id="recoveryStatusText" class="muted"></span>
+                <form id="recoveryConfirmForm" class="stack-sm hidden">
+                  <label for="recoveryConfirmInput">Your new Recovery Key</label>
+                  <div class="input-with-btn">
+                    <input id="recoveryConfirmInput" type="text" autocomplete="off" spellcheck="false" required placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" />
+                    <button type="submit" id="recoveryConfirmBtn" class="btn btn-primary btn-xs">Finish</button>
+                  </div>
+                  <p id="recoveryConfirmError" class="inline-alert inline-alert-danger hidden" role="alert"></p>
+                </form>
+                <div class="quick-access-actions">
+                  <button type="button" id="setupRecoveryKeyBtn" class="btn btn-secondary btn-sm">Set up Recovery Key</button>
+                  <button type="button" id="removeRecoveryKeyBtn" class="btn btn-ghost btn-sm hidden">Remove</button>
+                </div>
+              </div>
+
+              <div class="field" id="hintSettings" role="group" aria-labelledby="hintHeading">
+                <label id="hintHeading" for="settingsHintInput">Password Hint <span class="muted">(optional)</span></label>
+                <div class="input-with-btn">
+                  <input id="settingsHintInput" type="text" maxlength="80" autocomplete="off" placeholder="Optional memory hint" />
+                  <button type="button" id="saveHintBtn" class="btn btn-secondary btn-xs">Save</button>
+                </div>
+                <span class="muted">Shown on the lock screen, where anyone using this computer can read it. Never write your password in it.</span>
+                <p id="hintError" class="inline-alert inline-alert-danger hidden" role="alert"></p>
+              </div>
+
               <div class="field" id="pinSettings" role="group" aria-labelledby="pinUnlockHeading">
                 <span class="field-label" id="pinUnlockHeading">PIN unlock</span>
                 <span id="pinStatusText" class="muted">Off. You unlock with your master password only.</span>
                 <details class="advanced-details" id="pinSetupDetails">
                   <summary id="pinSetupSummary">Set up PIN</summary>
                   <form id="pinSetupForm" class="stack-sm mt-sm">
-                    <p class="inline-alert inline-alert-warn"><strong>The PIN does not replace your master password. Keep it safe.</strong> The PIN is for quick daily unlocking. You still need the master password after Chrome restarts or updates, after 5 wrong PINs, and to reveal secrets, delete accounts, export or change security settings.</p>
+                    <p class="inline-alert inline-alert-warn"><strong>The PIN does not replace your master password. Keep it safe.</strong> The PIN is for quick daily unlocking and for changing settings. You still need the master password after Chrome restarts or updates, after 5 wrong PINs, and to reveal, replace, delete or export accounts.</p>
                     <div class="field">
                       <label for="newPin">New PIN (5 to 8 digits)</label>
                       <input id="newPin" type="password" inputmode="numeric" pattern="[0-9]*" minlength="5" maxlength="8" autocomplete="off" required placeholder="e.g. 5 digits" />
@@ -489,12 +585,19 @@
                 <summary>Change Master Password</summary>
                 <form id="changePasswordForm" class="stack-sm mt-sm">
                   <div class="field">
-                    <label for="newMasterPw">New Master Password</label>
+                    <div class="field-header-row">
+                      <label for="newMasterPw">New Master Password</label>
+                      <button type="button" id="changeGenPassphraseBtn" class="link-btn">Generate easy passphrase</button>
+                    </div>
                     <div class="input-with-btn">
                       <input id="newMasterPw" type="password" required minlength="12" maxlength="256" autocomplete="new-password" placeholder="At least 12 characters" />
                       <button type="button" class="eye-btn" data-toggle-pw="newMasterPw" aria-label="Show new password">
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
                       </button>
+                    </div>
+                    <div class="passphrase-box hidden" data-passphrase-for="newMasterPw">
+                      <span>This is your new master password. Write it down now.</span>
+                      <strong class="recovery-key-box" role="group" tabindex="0" aria-label="Generated passphrase"></strong>
                     </div>
                   </div>
                   <div class="field">
@@ -506,7 +609,12 @@
                       </button>
                     </div>
                   </div>
-                  <p class="muted">Changing your master password re-encrypts the vault with a new salt and locks your session.</p>
+                  <div class="field">
+                    <label for="newMasterHint">New Password Hint <span class="muted">(optional)</span></label>
+                    <input id="newMasterHint" type="text" maxlength="80" autocomplete="off" placeholder="Replaces your old hint" />
+                  </div>
+                  <p class="muted">Changing your master password re-encrypts the vault and locks it. It also turns off your PIN and Recovery Key, so set them up again afterwards.</p>
+                  <p id="changePasswordError" class="inline-alert inline-alert-danger hidden" role="alert"></p>
                   <button type="submit" class="btn btn-secondary btn-sm">Update Master Password</button>
                 </form>
               </details>
@@ -623,7 +731,7 @@
             <section id="panel-about" class="option-panel stack hidden">
               <div class="info-card stack-sm">
                 <div class="kv-row"><span>Extension</span><strong id="aboutName">Tick2FA</strong></div>
-                <div class="kv-row"><span>Version</span><strong id="aboutVersion">1.0.1</strong></div>
+                <div class="kv-row"><span>Version</span><strong id="aboutVersion">1.0.0</strong></div>
                 <div class="kv-row"><span>Developer</span><strong id="aboutAuthor">Minhaj Ul Karim Torag</strong></div>
                 <div class="kv-row"><span>Contact</span><strong>Tick2FA@torag.bd</strong></div>
                 <div class="kv-row"><span>Source</span><a id="aboutSource" href="https://github.com/torag/tick2fa" target="_blank" rel="noopener noreferrer">GitHub</a></div>
@@ -663,6 +771,30 @@
       </div>
     </div>
 
+    <!-- Recovery Key Display Modal -->
+    <div id="recoveryKeyModal" class="dialog-modal hidden" role="dialog" aria-modal="true" aria-labelledby="recoveryKeyModalTitle">
+      <div class="modal-backdrop"></div>
+      <div class="dialog-panel">
+        <div class="modal-header">
+          <h2 id="recoveryKeyModalTitle">Save Your Recovery Key</h2>
+          <button type="button" class="icon-btn" data-close-modal="recoveryKeyModal" aria-label="Close">✕</button>
+        </div>
+        <div class="sheet-body stack">
+          <p class="inline-alert inline-alert-warn"><strong>Save this key somewhere safe now.</strong> It is shown only once. If you ever forget your master password, this key lets you unlock your vault and set a new password.</p>
+          <div id="recoveryKeyDisplay" class="recovery-key-box" role="group" tabindex="0" aria-label="Generated recovery key"></div>
+          <div class="quick-access-actions">
+            <button type="button" id="copyRecoveryKeyBtn" class="btn btn-secondary btn-sm">Copy Key</button>
+            <button type="button" id="downloadRecoveryKeyBtn" class="btn btn-secondary btn-sm">Download (.txt)</button>
+          </div>
+          <p id="recoveryKeyNote" class="muted"></p>
+          <p id="recoveryKeyError" class="inline-alert inline-alert-danger hidden" role="alert"></p>
+          <div class="modal-footer">
+            <button type="button" id="recoveryKeyDoneBtn" class="btn btn-primary">I saved my Recovery Key</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- Master Password Re-Auth Dialog -->
     <div id="reauthModal" class="dialog-modal hidden" role="dialog" aria-modal="true" aria-labelledby="reauthTitle">
       <div class="modal-backdrop" data-close-modal="reauthModal"></div>
@@ -673,7 +805,11 @@
         </div>
         <form id="reauthForm" class="sheet-body stack">
           <p id="reauthMessage" class="muted">Re-enter your master password to continue.</p>
-          <div class="field">
+          <div id="reauthPinField" class="field hidden">
+            <label for="reauthPin">PIN</label>
+            <input id="reauthPin" type="password" inputmode="numeric" pattern="[0-9]*" minlength="5" maxlength="8" autocomplete="off" placeholder="Enter your PIN" />
+          </div>
+          <div id="reauthPasswordField" class="field">
             <label for="reauthPassword">Master Password</label>
             <div class="input-with-btn">
               <input id="reauthPassword" type="password" required autocomplete="current-password" placeholder="Enter master password" />
@@ -682,6 +818,8 @@
               </button>
             </div>
           </div>
+          <button type="button" id="reauthUsePasswordBtn" class="link-btn hidden">Use master password instead</button>
+          <button type="button" id="reauthUsePinBtn" class="link-btn hidden">Use PIN instead</button>
           <p id="reauthError" class="inline-alert inline-alert-danger hidden" role="alert"></p>
           <div class="modal-footer">
             <button type="button" class="btn btn-ghost" id="reauthCancelBtn">Cancel</button>

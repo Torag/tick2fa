@@ -2,19 +2,27 @@
 
 All notable changes to Tick2FA (`tick2fa`) are documented in this file.
 
-## Unreleased
+## [1.0.0] — 2027-01-01
 
-- Search by issuer and account together, in either order. The popup shows the match count across all sites. Use the arrow keys to focus a result and Escape to clear the search.
-- Locking or resetting the vault now clears the search, site labels and temporary **Show all** choice. The countdown reuses the visible cards instead of searching the vault on every tick.
-- Include the Tick2FA license, third-party notices and full jsQR license in the packaged extension.
-
-## [1.0.1] — 2026-12-22
+This entry covers the consolidated v1.00 release (extension version 1.0.0).
 
 ### Added
 
+- Search by issuer and account together, in either order. The popup shows the match count across all sites. Use the arrow keys to focus a result and Escape to clear the search.
 - **Select QR Area:** in Add Account → Scan QR, drag a box around the QR code on a screenshot of the visible tab, like a snipping tool. Only the boxed area is decoded, so pages with several QR codes work. Releasing the mouse scans it; if nothing is found the screenshot stays so the box can be redrawn. The screenshot exists only inside the popup and is wiped on success, Cancel, Esc, tab switch, closing the sheet or lock. **Scan Whole Tab** still scans everything visible. No new permissions.
-- **PIN unlock (optional, off by default):** in Settings → Security, set a 5 to 8 digit PIN for quick daily unlocking. Setting it needs the master password, and easy PINs (`12345`, `11111`, `12121`) are refused. The PIN works only after the master password has unlocked the vault once since Chrome started, and stops after 5 wrong PINs; the master password then re-arms it. It never replaces the master password: revealing secrets, deleting, exporting, changing the password and other sensitive actions still ask for it. Changing the master password or resetting the vault removes the PIN. Nothing that opens with the PIN alone is written to disk. With a PIN on, locking leaves the vault key in browser memory, encrypted with the PIN, until Chrome closes. A 5-digit PIN has only 100,000 possibilities, so malware that can read Chrome's memory could guess it quickly; the 5-try limit only stops guessing through Tick2FA itself.
-- **Master password advice:** creating a vault and setting a PIN now explain that the master password cannot be recovered and should be kept somewhere safe. The master password still needs 12 characters.
+- **PIN unlock (optional, off by default):** in Settings → Security, set a 5 to 8 digit PIN for quick daily unlocking. Setting it needs the master password, and easy PINs (`12345`, `11111`, `12121`) are refused. The PIN works only after the master password has unlocked the vault once since Chrome started, and stops after 5 wrong PINs; the master password then re-arms it. It never replaces the master password: revealing secrets, deleting, exporting, changing the password and other sensitive actions still ask for it. The PIN does confirm settings changes: auto-lock, clipboard clearing, code masking and the clock offset. Changing the master password or resetting the vault removes the PIN. Nothing that opens with the PIN alone is written to disk. With a PIN on, locking leaves the vault key in browser memory, encrypted with the PIN, until Chrome closes. A 5-digit PIN has only 100,000 possibilities, so malware that can read Chrome's memory could guess it quickly; the 5-try limit only stops guessing through Tick2FA itself. PINs set in earlier builds keep working.
+- **Recovery Key (optional):** create a 24-character key in Settings → Security and keep it offline to set a new master password if you forget yours. A new key replaces the old one only after you confirm that you saved it. Until then either key works, and you can close the popup and finish later. Copying the key uses the same clipboard timer as codes. Changing the master password removes the key, so create a new one afterwards.
+- **Password hint (optional):** shown on the lock screen and saved unencrypted. A hint that gives away more than half of the password is refused, saving a new hint needs the master password, and changing or resetting the master password always replaces the old hint.
+- **Passphrase generator:** fills in a random 8-word master passphrase (64 bits) and shows all of it so you can write it down.
+- **Master password advice:** creating a vault now explains that a forgotten master password cannot be recovered without a Recovery Key or backup, and setting a PIN explains when the master password is still needed. The master password still needs 12 characters.
+
+### Changed and fixed
+
+- Locking or resetting the vault now clears the search, site labels and temporary **Show all** choice. The countdown reuses the visible cards instead of searching the vault on every tick.
+- Include the Tick2FA license, third-party notices and full jsQR license in the packaged extension.
+- Accounts that arrive with the same internal ID are saved with separate ones, so deleting one never deletes the other.
+- Tall setup and Settings screens no longer lose their top edge, for example at 125% size.
+- The privacy policy now covers the password hint, the Recovery Key and confirming settings with the PIN.
 
 ### Security review
 
@@ -33,9 +41,8 @@ This was an internal review. Tick2FA is still **not independently audited**.
 - **Release:** exact CSP, permission and jsQR hash checks in lint, which now also flags any use of `fetch`, script and frame elements, and dangerous properties reached with brackets (still a backstop, not a guarantee), pinned Node.js version and line endings, and a check of the tag's signature, name, version and branch that fails closed. Publishing still needs `.github/allowed_signers` on `main`.
 - **CI:** runs the browser tests (the installed extension in headless Chromium) as well as the unit tests.
 
-## [1.0.0] — 2026-12-17
+### Core features
 
-### Initial Public Release (`v1.0.0`)
 - Manifest V3 offline TOTP authenticator supporting RFC 6238 (`HMAC-SHA1`, `HMAC-SHA256`, `HMAC-SHA512`), 6/8 digits, configurable periods, and offline clock calibration (`src/totp.js`).
 - AES-256-GCM encrypted vault with PBKDF2-HMAC-SHA256 (`600,000` iterations, random 16-byte salt & 12-byte IV, header AAD binding, and atomic staged `vaultNext` commits) (`src/crypto.js`, `src/background.js`).
 - Memory-only unlocked session (`chrome.storage.session` restricted to `TRUSTED_CONTEXTS`), `chrome.alarms` auto-lock, shared exponential backoff throttling, and reusable master-password re-authentication (`src/popup/reauth.js`).

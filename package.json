@@ -1,6 +1,6 @@
 {
   "name": "tick2fa",
-  "version": "1.0.1",
+  "version": "1.0.0",
   "description": "Offline, encrypted two-factor codes. AES-256-GCM local vault, active-tab QR scan, and Google Authenticator import.",
   "author": "Minhaj Ul Karim Torag <Tick2FA@torag.bd> (https://github.com/torag/tick2fa)",
   "license": "MIT",

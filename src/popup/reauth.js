@@ -109,8 +109,53 @@ export function createModalController({ onCloseCleanup } = {}) {
 let deps = null;
 let pendingResolve = null;
 let pendingCapture = null;
+let reauthMode = 'password';
+let reauthCanUsePin = false;
+let reauthReason = '';
+let reauthPinReason = '';
 
 const el = (id) => document.getElementById(id);
+
+function setReauthMode(mode, { focus = false } = {}) {
+  reauthMode = mode === 'pin' && el('reauthPinField') ? 'pin' : 'password';
+  const titleEl = el('reauthTitle');
+  if (titleEl) {
+    titleEl.textContent = reauthMode === 'pin' ? 'Verify PIN' : 'Verify Master Password';
+  }
+  const msgEl = el('reauthMessage');
+  if (msgEl) {
+    msgEl.textContent =
+      reauthMode === 'pin'
+        ? (reauthPinReason || reauthReason || 'Enter your PIN to continue.')
+        : (reauthReason || 'Re-enter your master password to continue.');
+  }
+  const pinField = el('reauthPinField');
+  const pwField = el('reauthPasswordField');
+  const pinInput = el('reauthPin');
+  const pwInput = el('reauthPassword');
+  if (pinField) pinField.classList.toggle('hidden', reauthMode !== 'pin');
+  if (pwField) pwField.classList.toggle('hidden', reauthMode === 'pin');
+  if (pinInput) {
+    pinInput.value = '';
+    pinInput.required = reauthMode === 'pin';
+  }
+  if (pwInput) {
+    pwInput.value = '';
+    pwInput.required = reauthMode !== 'pin';
+    resetPasswordToggle(pwInput, 'password');
+  }
+  el('reauthUsePasswordBtn')?.classList.toggle('hidden', reauthMode !== 'pin');
+  el('reauthUsePinBtn')?.classList.toggle('hidden', reauthMode === 'pin' || !reauthCanUsePin);
+  const errEl = el('reauthError');
+  if (errEl) {
+    errEl.textContent = '';
+    errEl.classList.add('hidden');
+  }
+  if (focus) {
+    const target = reauthMode === 'pin' ? pinInput : pwInput;
+    if (target) setTimeout(() => target.focus(), 20);
+  }
+}
 
 function ensureEyeSlash(btn) {
   const svg = btn?.querySelector('svg');
@@ -173,6 +218,10 @@ export function cancelPendingReauth() {
     pwInput.value = '';
     resetPasswordToggle(pwInput, 'password');
   }
+  const pinInput = el('reauthPin');
+  if (pinInput) {
+    pinInput.value = '';
+  }
   const errEl = el('reauthError');
   if (errEl) {
     errEl.textContent = '';
@@ -194,18 +243,27 @@ export function initReauthDialog(config) {
     cancelPendingReauth();
   });
 
+  el('reauthUsePasswordBtn')?.addEventListener('click', () => setReauthMode('password', { focus: true }));
+  el('reauthUsePinBtn')?.addEventListener('click', () => {
+    if (reauthCanUsePin) setReauthMode('pin', { focus: true });
+  });
+
   el('reauthForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!deps || !pendingResolve) return;
     const request = pendingResolve;
 
     const pwInput = el('reauthPassword');
+    const pinInput = el('reauthPin');
     const errEl = el('reauthError');
     const btn = el('reauthSubmitBtn');
-    let pw = pwInput.value;
+    const isPin = reauthMode === 'pin';
+    let pw = isPin ? '' : pwInput.value;
+    let pin = isPin && pinInput ? pinInput.value : '';
 
-    // Clear the password input after every attempt immediately.
+    // Clear inputs after every attempt immediately.
     if (pwInput) pwInput.value = '';
+    if (pinInput) pinInput.value = '';
     if (errEl) {
       errEl.classList.add('hidden');
       errEl.textContent = '';
@@ -213,15 +271,17 @@ export function initReauthDialog(config) {
     if (btn) btn.disabled = true;
 
     try {
-      const res = await deps.sendMessage({
-        type: 'VAULT_VERIFY_PASSWORD',
-        password: pw,
-      });
-      // Another request replaced this one while the password was checked. Its reason was never shown.
+      const res = await deps.sendMessage(
+        isPin
+          ? { type: 'VAULT_VERIFY_PIN', pin }
+          : { type: 'VAULT_VERIFY_PASSWORD', password: pw }
+      );
+      // Another request replaced this one while the credential was checked. Its reason was never shown.
       if (pendingResolve !== request) return;
 
       if (res?.locked) {
         pw = '';
+        pin = '';
         deps.closeModal('reauthModal');
         cancelPendingReauth();
         deps.onLocked();
@@ -230,6 +290,7 @@ export function initReauthDialog(config) {
 
       if (!res?.ok) {
         pw = '';
+        pin = '';
         if (/unknown message type/i.test(res?.error || '')) {
           if (errEl) {
             errEl.textContent = 'Extension worker updated — reloading extension...';
@@ -240,20 +301,26 @@ export function initReauthDialog(config) {
           }
           return;
         }
+        if (isPin && res?.pinUnavailable) {
+          reauthCanUsePin = false;
+          setReauthMode('password', { focus: true });
+        }
         if (errEl) {
-          errEl.textContent = res?.error || 'Incorrect master password.';
+          errEl.textContent = res?.error || (isPin ? 'Wrong PIN.' : 'Incorrect master password.');
           errEl.classList.remove('hidden');
         }
         const panel = el('reauthModal')?.querySelector('.dialog-panel');
         if (panel) deps.triggerShake(panel);
-        pwInput?.focus();
+        if (!isPin || res?.pinUnavailable) pwInput?.focus();
+        else pinInput?.focus();
         return;
       }
 
       if (typeof pendingCapture === 'function') {
-        pendingCapture(pw);
+        pendingCapture(isPin ? { pin } : pw);
       }
       pw = '';
+      pin = '';
       const resolve = pendingResolve;
       pendingResolve = null;
       pendingCapture = null;
@@ -261,40 +328,47 @@ export function initReauthDialog(config) {
       resolve(true);
     } catch (err) {
       pw = '';
+      pin = '';
       if (errEl) {
         errEl.textContent = err?.message || 'Verification failed.';
         errEl.classList.remove('hidden');
       }
-      pwInput?.focus();
+      (isPin ? pinInput : pwInput)?.focus();
     } finally {
       pw = '';
+      pin = '';
       if (btn) btn.disabled = false;
     }
   });
 }
 
 /**
- * Prompt the user to re-enter their master password (unless fresh is false and
- * the service worker's in-memory 60s verification window is still active).
- * @param {{ reason?: string, fresh?: boolean }} [options]
- * @param {((password: string) => void) | null} [onPassword] Receives the password typed for this request only.
+ * Prompt the user to re-enter their master password or PIN (when allowPin is true and a PIN is ready),
+ * unless fresh is false and the service worker's in-memory 60s verification window is still active.
+ * @param {{ reason?: string, pinReason?: string, fresh?: boolean, allowPin?: boolean }} [options]
+ * @param {((credential: string | { pin: string }) => void) | null} [onPassword] Receives the credential typed for this request only.
  * @returns {Promise<boolean>}
  */
-export async function requireMasterPassword({ reason = '', fresh = true } = {}, onPassword = null) {
+export async function requireMasterPassword(
+  { reason = '', pinReason = '', fresh = true, allowPin = false } = {},
+  onPassword = null
+) {
   if (!deps) {
     throw new Error('Re-authentication dialog is not initialized.');
   }
 
-  if (!fresh) {
+  let canPin = false;
+  if (!fresh || allowPin) {
     try {
       const check = await deps.sendMessage({ type: 'VAULT_CHECK_REAUTH' });
       if (check?.locked) {
         deps.onLocked();
         return false;
       }
-      if (check?.ok && check.recentlyVerified) {
+      if (!fresh && check?.ok && check.recentlyVerified) {
         return true;
       }
+      canPin = Boolean(allowPin && check?.ok && check.pin?.ready);
     } catch {
       // Fall through to interactive prompt on IPC failure.
     }
@@ -304,20 +378,10 @@ export async function requireMasterPassword({ reason = '', fresh = true } = {}, 
     cancelPendingReauth();
   }
 
-  const msgEl = el('reauthMessage');
-  if (msgEl) {
-    msgEl.textContent = reason || 'Re-enter your master password to continue.';
-  }
-  const pwInput = el('reauthPassword');
-  if (pwInput) {
-    pwInput.value = '';
-    resetPasswordToggle(pwInput, 'password');
-  }
-  const errEl = el('reauthError');
-  if (errEl) {
-    errEl.textContent = '';
-    errEl.classList.add('hidden');
-  }
+  reauthCanUsePin = canPin;
+  reauthReason = reason;
+  reauthPinReason = pinReason;
+  setReauthMode(canPin ? 'pin' : 'password');
   deps.openModal('reauthModal');
 
   return new Promise((resolve) => {
@@ -327,32 +391,34 @@ export async function requireMasterPassword({ reason = '', fresh = true } = {}, 
 }
 
 /**
- * Require master password verification and pass the ephemeral password (or null
- * when using an allowed recent-verification window) into a single action callback,
- * wiping the reference immediately when done.
+ * Require re-authentication and pass the ephemeral password (or auth object for PIN/password)
+ * into a single action callback, wiping references immediately when done.
  * @template T
- * @param {{ reason?: string, fresh?: boolean }} options
- * @param {(verifiedPassword: string | null) => Promise<T>} actionFn
+ * @param {{ reason?: string, pinReason?: string, fresh?: boolean, allowPin?: boolean }} options
+ * @param {(verifiedPassword: string | null, authPayload: { password?: string, pin?: string } | null) => Promise<T>} actionFn
  * @returns {Promise<{ verified: boolean, result?: T }>}
  */
 export async function runWithMasterPassword(
-  { reason = '', fresh = true } = {},
+  { reason = '', pinReason = '', fresh = true, allowPin = false } = {},
   actionFn
 ) {
-  let ephemeralPassword = null;
+  let ephemeralCredential = null;
   try {
-    const ok = await requireMasterPassword({ reason, fresh }, (pw) => {
-      ephemeralPassword = pw;
+    const ok = await requireMasterPassword({ reason, pinReason, fresh, allowPin }, (cred) => {
+      ephemeralCredential = cred;
     });
     if (!ok) {
-      ephemeralPassword = null;
+      ephemeralCredential = null;
       return { verified: false };
     }
-    const pw = ephemeralPassword;
-    ephemeralPassword = null;
-    const result = await actionFn(pw);
+    const cred = ephemeralCredential;
+    ephemeralCredential = null;
+    const isPin = Boolean(cred && typeof cred === 'object' && 'pin' in cred);
+    const pw = isPin ? null : cred;
+    const authPayload = isPin ? { pin: cred.pin } : (cred ? { password: cred } : null);
+    const result = await actionFn(pw, authPayload);
     return { verified: true, result };
   } finally {
-    ephemeralPassword = null;
+    ephemeralCredential = null;
   }
 }

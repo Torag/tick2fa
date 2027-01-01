@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Tick2FA",
   "short_name": "Tick2FA",
-  "version": "1.0.1",
+  "version": "1.0.0",
   "author": "Minhaj Ul Karim Torag",
   "homepage_url": "https://github.com/torag/tick2fa",
   "description": "Offline, encrypted two-factor codes. AES-256-GCM local vault, active-tab QR scan, and Google Authenticator import.",

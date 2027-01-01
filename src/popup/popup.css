@@ -252,6 +252,9 @@ html, body {
 .row-end { display: flex; justify-content: flex-end; gap: 6px; }
 .field { display: flex; flex-direction: column; gap: 5px; }
 .field label, .field .field-label { font-size: 11.5px; font-weight: 600; color: var(--text-muted); }
+.field-header-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}
 
 input[type="text"], input[type="password"], input[type="number"],
 input[type="search"], select, textarea {
@@ -287,10 +290,14 @@ textarea { resize: vertical; font-family: var(--font-mono); font-size: 11.5px; }
 .inline-alert-danger { background: var(--danger-soft); color: var(--danger); }
 .inline-alert-warn { background: var(--warn-soft); color: var(--warn); }
 .inline-alert-ok { background: var(--ok-soft); color: var(--ok); }
+.inline-alert-info { background: var(--accent-soft); color: var(--text); }
 
 /* Views & Auth */
 .view { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-.auth-view { padding: var(--sp-5) var(--sp-4); justify-content: center; gap: var(--sp-4); overflow-y: auto; }
+.auth-view { padding: var(--sp-5) var(--sp-4); gap: var(--sp-4); overflow-y: auto; }
+/* Auto margins center a short form, and unlike justify-content keep the top of a tall one in reach. */
+.auth-view > :first-child { margin-top: auto; }
+.auth-view > :last-child { margin-bottom: auto; }
 .auth-hero { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .auth-hero h2 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.02em; }
 .auth-emblem {
@@ -356,6 +363,24 @@ textarea { resize: vertical; font-family: var(--font-mono); font-size: 11.5px; }
   flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable;
   padding: 2px var(--sp-3) var(--sp-4);
 }
+.quick-access-banner {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--r-md); padding: 9px 11px; margin-bottom: var(--sp-2);
+  display: flex; flex-direction: column; gap: 6px; box-shadow: var(--sh-sm);
+}
+.quick-access-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.quick-access-head strong { font-size: 12.5px; }
+.quick-access-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.recovery-key-box {
+  font-family: var(--font-mono); font-size: 13px; font-weight: 700;
+  letter-spacing: 0.04em; text-align: center; word-break: break-word;
+  padding: 12px 10px; border-radius: var(--r-sm);
+  background: var(--surface-alt); border: 1px solid var(--border-strong);
+  user-select: all;
+}
+.passphrase-box { display: flex; flex-direction: column; gap: 5px; font-size: 12px; }
 
 /* Account Cards */
 .account-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
@@ -522,7 +547,8 @@ textarea { resize: vertical; font-family: var(--font-mono); font-size: 11.5px; }
 .modal-backdrop { position: absolute; inset: 0; background: rgba(15, 23, 42, 0.58); backdrop-filter: blur(2px); }
 
 .sheet-panel {
-  position: relative; z-index: 1; width: 100%; max-height: 515px;
+  position: relative; z-index: 1; width: 100%;
+  max-height: min(515px, 100% - 8px); /* At 125% a popup is shorter than 515px: keep the title bar on screen. */
   background: var(--surface); border-top: 1px solid var(--border);
   border-radius: var(--r-lg) var(--r-lg) 0 0; box-shadow: var(--sh-md);
   display: flex; flex-direction: column; overflow: hidden;
@@ -697,13 +723,15 @@ textarea { resize: vertical; font-family: var(--font-mono); font-size: 11.5px; }
 /* Toast */
 .toast {
   position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%);
+  width: max-content; max-width: calc(100% - 32px);
   display: inline-flex; align-items: center; gap: 6px;
   background: var(--brand-ink); color: #ffffff; padding: 7px 14px;
   border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 999px; font-size: 12px; font-weight: 600;
+  border-radius: var(--r-lg); font-size: 12px; font-weight: 600;
   box-shadow: var(--sh-md); z-index: 100; pointer-events: none;
   animation: fadeSlideDown var(--tr);
 }
+.toast svg { flex: none; }
 
 @keyframes shake {
   0%, 100% { transform: translateX(0); }

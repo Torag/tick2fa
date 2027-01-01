@@ -32,7 +32,8 @@ import {
   stripDangerousKeys,
   zeroBytes,
 } from './crypto.js';
-import { MAX_MASTER_PASSWORD_LEN, newMasterPasswordError, pinError } from './passwordPolicy.js';
+import { MAX_MASTER_PASSWORD_LEN, newMasterPasswordError, passwordHintError, pinError } from './passwordPolicy.js';
+import { generateRecoveryKey, normalizeRecoveryKey } from './recoveryKey.js';
 import { generateTOTP, getTotpWindow, normalizeAlgorithm } from './totp.js';
 
 const DEFAULT_SETTINGS = {
@@ -46,6 +47,7 @@ const DEFAULT_SETTINGS = {
   autoMaskAfterCopy: true,
   filterByCurrentUrl: true,
   language: 'en',
+  passwordHint: '',
   lastBackupAt: null,
   lastAccountChangeAt: null,
 };
@@ -66,13 +68,18 @@ const AUTO_LOCK_ALARM = 'vaultAutoLock';
 const CLIPBOARD_CLEAR_ALARM = 'clipboardAutoClear';
 const SNAPSHOT_EXPIRY_ALARM = 'undoSnapshotExpiry';
 const SNAPSHOT_TTL_MS = 10 * 60_000;
-// PIN unlock (see PIN_UNLOCK below). pinRecord in local storage is encrypted under the vault key, so it is
-// useless without the master password. pinUnlock in session storage holds the session key encrypted
+// PIN unlock (see "PIN unlock" below). pinRecord in local storage is encrypted under the vault key, so it is
+// useless without the master password. pinUnlock in session storage (memory only) holds the session key encrypted
 // under the PIN and disappears when Chrome closes, after PIN_ATTEMPTS wrong PINs, or on password change.
+// Never write pinUnlock to disk: a copied file has no attempt limit, and all 5 to 8 digit PINs can be tried.
 const PIN_KIND = 'authenticator-pin';
 const PIN_UNLOCK_KIND = 'authenticator-pin-unlock';
 const PIN_ATTEMPTS = 5;
-const WORKER_API_VERSION = 4;
+// Recovery Key: recoveryRecord holds the vault key encrypted under the saved Recovery Key. A newly created key
+// waits in recoveryPending until the user confirms it is saved, so an unsaved one never replaces a working one.
+const RECOVERY_KIND = 'authenticator-recovery';
+const MAX_PASSWORD_HINT_LEN = 80;
+const WORKER_API_VERSION = 7;
 
 let cachedKey = null;
 let cachedKdfMeta = null;
@@ -114,6 +121,7 @@ if (typeof chrome !== 'undefined' && chrome.runtime) {
     withVaultLock(restoreSessionKeyIfValid).catch(() => {});
     // Settings saved by versions that had autofill keep keys nothing reads any more.
     withVaultLock(dropRetiredSettings).catch(() => {});
+    withVaultLock(loadPinRecord).catch(() => {});
   });
 
   chrome.runtime.onStartup?.addListener(() => {
@@ -346,7 +354,81 @@ function isRecentlyVerified() {
   );
 }
 
-async function verifyLowRiskReauth(message) {
+async function verifyPinCore(vault, pin, { unlockSession = false } = {}) {
+  const pinRecord = await loadPinRecord();
+  const { pinUnlock } = await chrome.storage.session.get('pinUnlock');
+  if (!pinRecord || !pinUnlock?.envelope || !(Number(pinUnlock.attemptsLeft) > 0)) {
+    // Normal after Chrome restarts, so say nothing about wrong PINs here.
+    await chrome.storage.session.remove('pinUnlock');
+    return {
+      ok: false,
+      pinUnavailable: true,
+      error: unlockSession ? 'Unlock with your master password.' : 'Verify with your master password.',
+    };
+  }
+  // Count the attempt before checking it, so stopping the worker mid-check gives no free tries.
+  const attemptsLeft = Number(pinUnlock.attemptsLeft) - 1;
+  if (attemptsLeft > 0) {
+    await chrome.storage.session.set({ pinUnlock: { envelope: pinUnlock.envelope, attemptsLeft } });
+  } else {
+    await chrome.storage.session.remove('pinUnlock');
+  }
+  const candidate = typeof pin === 'string' ? pin : '';
+  let opened = null;
+  try {
+    if (!/^\d{5,8}$/.test(candidate)) throw new Error('bad PIN');
+    opened = await decryptWithPassword(pinUnlock.envelope, candidate, { expectedKind: PIN_UNLOCK_KIND });
+    const key = await importSessionKey(opened.data.jwk);
+    // The key must open this vault, not just decrypt.
+    const data = await decryptWithKey(vault, key, { expectedKind: VAULT_KIND });
+    if (unlockSession) {
+      await setSessionKeyFromJwk(opened.data.jwk, opened.data.kdfMeta);
+    }
+    // A PIN check never counts as a master-password check (recentVerifiedAt stays unset).
+    await chrome.storage.session.set({ pinUnlock: { envelope: pinUnlock.envelope, attemptsLeft: PIN_ATTEMPTS } });
+    return { ok: true, data };
+  } catch {
+    if (attemptsLeft > 0) {
+      return {
+        ok: false,
+        pinAttemptsLeft: attemptsLeft,
+        error: `Wrong PIN. ${attemptsLeft} ${attemptsLeft === 1 ? 'try' : 'tries'} left before the master password is needed.`,
+      };
+    }
+    return {
+      ok: false,
+      pinUnavailable: true,
+      error: unlockSession
+        ? 'Too many wrong PINs. Unlock with your master password.'
+        : 'Too many wrong PINs. Verify with your master password.',
+    };
+  } finally {
+    if (opened?.data?.jwk && typeof opened.data.jwk === 'object') opened.data.jwk.k = '';
+  }
+}
+
+async function verifyPinReauth(pin) {
+  const vault = await getVaultEnvelope();
+  if (!vault) {
+    return { ok: false, reauthRequired: true, error: 'Vault is not initialized.' };
+  }
+  const res = await verifyPinCore(vault, pin, { unlockSession: false });
+  if (!res.ok) {
+    return {
+      ok: false,
+      reauthRequired: true,
+      error: res.error,
+      pinAttemptsLeft: res.pinAttemptsLeft,
+      pinUnavailable: res.pinUnavailable,
+    };
+  }
+  return { ok: true, result: res };
+}
+
+async function verifyLowRiskReauth(message, { allowPin = false } = {}) {
+  if (allowPin && typeof message?.pin === 'string' && message.pin.length > 0) {
+    return verifyPinReauth(message.pin);
+  }
   if (typeof message?.password === 'string' && message.password.length > 0) {
     const res = await verifyMasterPasswordCore(message.password, {
       extractable: false,
@@ -366,7 +448,10 @@ async function verifyLowRiskReauth(message) {
   };
 }
 
-async function verifyFreshReauth(message, passwordField = 'password') {
+async function verifyFreshReauth(message, passwordField = 'password', { allowPin = false } = {}) {
+  if (allowPin && typeof message?.pin === 'string' && message.pin.length > 0) {
+    return verifyPinReauth(message.pin);
+  }
   const candidate = message?.[passwordField];
   const res = await verifyMasterPasswordCore(candidate, { extractable: false });
   if (!res.ok) {
@@ -378,6 +463,15 @@ async function verifyFreshReauth(message, passwordField = 'password') {
 async function forgetPin() {
   await chrome.storage.session.remove('pinUnlock');
   await chrome.storage.local.remove('pinRecord');
+}
+
+async function forgetRecoveryKey() {
+  await chrome.storage.local.remove(['recoveryRecord', 'recoveryPending']);
+}
+
+function sanitizePasswordHint(raw) {
+  if (typeof raw !== 'string') return '';
+  return sanitizeLabel(raw, MAX_PASSWORD_HINT_LEN);
 }
 
 /**
@@ -543,6 +637,12 @@ async function saveEncryptedAccounts(accounts) {
     throw new Error('Vault is locked.');
   }
   const sanitized = accounts.map(sanitizeAccountRecord);
+  // Accounts sharing an ID would be edited and deleted together, so a repeated ID gets a new one.
+  const seenIds = new Set();
+  for (const acc of sanitized) {
+    if (seenIds.has(acc.id)) acc.id = crypto.randomUUID();
+    seenIds.add(acc.id);
+  }
   const nextEnvelope = await encryptWithKey(
     { accounts: sanitized },
     cachedKey,
@@ -583,15 +683,28 @@ async function saveEncryptedAccounts(accounts) {
 
 /* ---------------- PIN unlock ---------------- */
 
-async function pinStatus() {
+/**
+ * Read the saved PIN record. An earlier development build kept { envelope, backup, attemptsLeft }, where the PIN
+ * alone opens envelope. Replace that on disk with backup, the part encrypted under the vault key.
+ */
+async function loadPinRecord() {
   const { pinRecord } = await chrome.storage.local.get('pinRecord');
+  if (!pinRecord || typeof pinRecord !== 'object') return null;
+  if (!('envelope' in pinRecord) && !('backup' in pinRecord)) return pinRecord;
+  if (!pinRecord.backup) {
+    await chrome.storage.local.remove('pinRecord');
+    return null;
+  }
+  await chrome.storage.local.set({ pinRecord: pinRecord.backup });
+  return pinRecord.backup;
+}
+
+async function pinStatus() {
+  const pinRecord = await loadPinRecord();
   const { pinUnlock } = await chrome.storage.session.get('pinUnlock');
   const attemptsLeft = Number(pinUnlock?.attemptsLeft || 0);
-  return {
-    set: Boolean(pinRecord),
-    ready: Boolean(pinRecord && pinUnlock?.envelope && attemptsLeft > 0),
-    attemptsLeft: pinRecord && pinUnlock?.envelope ? attemptsLeft : 0,
-  };
+  const ready = Boolean(pinRecord && pinUnlock?.envelope && attemptsLeft > 0);
+  return { set: Boolean(pinRecord), ready, attemptsLeft: ready ? attemptsLeft : 0 };
 }
 
 /**
@@ -599,7 +712,7 @@ async function pinStatus() {
  * PIN can reopen the vault until Chrome closes. A pinRecord that no longer opens with this vault key is dropped.
  */
 async function refreshPinUnlock() {
-  const { pinRecord } = await chrome.storage.local.get('pinRecord');
+  const pinRecord = await loadPinRecord();
   if (!pinRecord) {
     await chrome.storage.session.remove('pinUnlock');
     return;
@@ -621,6 +734,33 @@ async function refreshPinUnlock() {
   } finally {
     if (record?.pinKeyJwk && typeof record.pinKeyJwk === 'object') record.pinKeyJwk.k = '';
     if (sessionKeyJwk && typeof sessionKeyJwk === 'object') sessionKeyJwk.k = '';
+  }
+}
+
+/* ---------------- Recovery Key ---------------- */
+
+/** set: a confirmed key works. pending: a new key was made but not yet confirmed as saved. */
+async function recoveryStatus() {
+  const { recoveryRecord, recoveryPending } = await chrome.storage.local.get(['recoveryRecord', 'recoveryPending']);
+  return { set: Boolean(recoveryRecord), pending: Boolean(recoveryPending) };
+}
+
+/**
+ * Open the vault with a Recovery Key.
+ * @returns {Promise<Array | null>} The saved accounts, or null when this record and key do not open the vault.
+ */
+async function openVaultWithRecoveryKey(vault, record, normalizedKey) {
+  if (!record || !normalizedKey) return null;
+  let opened = null;
+  try {
+    opened = await decryptWithPassword(record, normalizedKey, { expectedKind: RECOVERY_KIND });
+    const vaultKey = await importSessionKey(opened.data.jwk);
+    const data = await decryptWithKey(vault, vaultKey, { expectedKind: VAULT_KIND });
+    return Array.isArray(data?.accounts) ? data.accounts : null;
+  } catch {
+    return null;
+  } finally {
+    if (opened?.data?.jwk && typeof opened.data.jwk === 'object') opened.data.jwk.k = '';
   }
 }
 
@@ -687,6 +827,7 @@ async function handleMessage(rawMessage, sender = null) {
         locked: Boolean(vault) && !unlocked,
         settings,
         pin: await pinStatus(),
+        recovery: await recoveryStatus(),
         clipboardClearDeadline: clipboardClearDeadline || null,
         clipboardNeedsClear,
       };
@@ -700,6 +841,9 @@ async function handleMessage(rawMessage, sender = null) {
       const password = normalizePassword(message.password);
       const passwordError = newMasterPasswordError(password);
       if (passwordError) return { ok: false, error: passwordError };
+      const passwordHint = sanitizePasswordHint(message.passwordHint);
+      const hintError = passwordHintError(passwordHint, password);
+      if (hintError) return { ok: false, error: hintError };
       const initialPayload = { accounts: [] };
       let { envelope, key, kdfMeta } = await encryptWithPassword(
         initialPayload,
@@ -710,12 +854,15 @@ async function handleMessage(rawMessage, sender = null) {
           extractable: true,
         }
       );
-      await chrome.storage.local.set({ vault: envelope });
+      await chrome.storage.local.set({
+        vault: envelope,
+        settings: { ...(await getSettings()), passwordHint },
+      });
       await clearAuthFailures('authThrottle');
       recentVerifiedAt = Date.now();
       await setSessionKey(key, kdfMeta);
       key = null;
-      return { ok: true, accounts: [] };
+      return { ok: true, accounts: [], settings: await getSettings() };
     }
 
     case 'VAULT_UNLOCK': {
@@ -745,6 +892,8 @@ async function handleMessage(rawMessage, sender = null) {
       return {
         ok: true,
         accounts: await toPublicAccounts(accounts),
+        pin: await pinStatus(),
+        recovery: await recoveryStatus(),
       };
     }
 
@@ -787,47 +936,195 @@ async function handleMessage(rawMessage, sender = null) {
       return { ok: true, pin: await pinStatus() };
     }
 
+    case 'VAULT_CREATE_RECOVERY_KEY': {
+      const vault = await getVaultEnvelope();
+      if (!vault) return { ok: false, error: 'Vault is not initialized.' };
+      const valid = await touchActivity();
+      if (!valid || !cachedKey || !cachedKdfMeta) {
+        return { ok: false, locked: true, error: 'Vault is locked.' };
+      }
+      const auth = await verifyFreshReauth(message, 'password');
+      if (!auth.ok) return auth;
+
+      const { sessionKeyJwk } = await chrome.storage.session.get('sessionKeyJwk');
+      if (!sessionKeyJwk) {
+        return { ok: false, locked: true, error: 'Vault is locked.' };
+      }
+      const formattedKey = generateRecoveryKey();
+      const normalizedKey = normalizeRecoveryKey(formattedKey);
+      try {
+        const rec = await encryptWithPassword(
+          { jwk: sessionKeyJwk, kdfMeta: cachedKdfMeta },
+          normalizedKey,
+          { iterations: DEFAULT_KDF_ITERATIONS, kind: RECOVERY_KIND, extractable: false }
+        );
+        await chrome.storage.local.set({ recoveryPending: rec.envelope });
+      } finally {
+        if (sessionKeyJwk && typeof sessionKeyJwk === 'object') sessionKeyJwk.k = '';
+      }
+      return { ok: true, recoveryKey: formattedKey, recovery: await recoveryStatus() };
+    }
+
+    case 'VAULT_CONFIRM_RECOVERY_KEY': {
+      const vault = await getVaultEnvelope();
+      if (!vault) return { ok: false, error: 'Vault is not initialized.' };
+      const valid = await touchActivity();
+      if (!valid) {
+        return { ok: false, locked: true, error: 'Vault is locked.' };
+      }
+      const { recoveryPending } = await chrome.storage.local.get('recoveryPending');
+      if (!recoveryPending) {
+        return { ok: false, error: 'No new Recovery Key is waiting. Generate one first.', recovery: await recoveryStatus() };
+      }
+      // Creating the key already needed the master password. The vault is open and the key cannot be guessed,
+      // so a wrong one is a typing mistake and does not count as a failed unlock.
+      const accounts = await openVaultWithRecoveryKey(vault, recoveryPending, normalizeRecoveryKey(message.recoveryKey));
+      if (!accounts) {
+        return { ok: false, error: 'This is not your new Recovery Key. Check it and try again.' };
+      }
+      await chrome.storage.local.set({ recoveryRecord: recoveryPending });
+      await chrome.storage.local.remove('recoveryPending');
+      return { ok: true, recovery: await recoveryStatus() };
+    }
+
+    case 'VAULT_REMOVE_RECOVERY_KEY': {
+      const vault = await getVaultEnvelope();
+      if (!vault) return { ok: false, error: 'Vault is not initialized.' };
+      const valid = await touchActivity();
+      if (!valid) {
+        return { ok: false, locked: true, error: 'Vault is locked.' };
+      }
+      const auth = await verifyFreshReauth(message, 'password');
+      if (!auth.ok) return auth;
+      await forgetRecoveryKey();
+      return { ok: true, recovery: await recoveryStatus() };
+    }
+
+    case 'VAULT_RECOVER_WITH_KEY': {
+      const vault = await getVaultEnvelope();
+      if (!vault) {
+        return { ok: false, error: 'Vault is not initialized.' };
+      }
+      const { recoveryRecord, recoveryPending } = await chrome.storage.local.get(['recoveryRecord', 'recoveryPending']);
+      if (!recoveryRecord && !recoveryPending) {
+        return { ok: false, error: 'No recovery key is set for this vault.' };
+      }
+      const throttleMsg = await checkThrottleLockout('authThrottle');
+      if (throttleMsg) {
+        return { ok: false, throttled: true, error: throttleMsg };
+      }
+
+      const newPassword = normalizePassword(message.newPassword);
+      const passwordError = newMasterPasswordError(newPassword);
+      if (passwordError) {
+        return { ok: false, error: passwordError };
+      }
+      const passwordHint = sanitizePasswordHint(message.passwordHint);
+      const hintError = passwordHintError(passwordHint, newPassword);
+      if (hintError) return { ok: false, error: hintError };
+
+      const normalizedKey = normalizeRecoveryKey(message.recoveryKey);
+      if (!normalizedKey) {
+        const lockedUntil = await recordAuthFailure('authThrottle');
+        if (lockedUntil > Date.now()) {
+          const secs = Math.ceil((lockedUntil - Date.now()) / 1000);
+          return { ok: false, throttled: true, error: `Invalid recovery key. Try again in ${secs}s.` };
+        }
+        return { ok: false, error: 'Invalid recovery key.' };
+      }
+
+      // A new key works even if the user saved it but closed the popup before confirming it.
+      let rawAccounts = await openVaultWithRecoveryKey(vault, recoveryRecord, normalizedKey);
+      const usedOlderKey = Boolean(rawAccounts && recoveryPending);
+      rawAccounts ??= await openVaultWithRecoveryKey(vault, recoveryPending, normalizedKey);
+      if (!rawAccounts) {
+        const lockedUntil = await recordAuthFailure('authThrottle');
+        if (lockedUntil > Date.now()) {
+          const secs = Math.ceil((lockedUntil - Date.now()) / 1000);
+          return { ok: false, throttled: true, error: `Incorrect recovery key. Try again in ${secs}s.` };
+        }
+        return { ok: false, error: 'Incorrect recovery key.' };
+      }
+
+      const sanitizedAccounts = rawAccounts.map(sanitizeAccountRecord);
+      let { envelope, key: newKey, kdfMeta: newKdfMeta } = await encryptWithPassword(
+        { accounts: sanitizedAccounts },
+        newPassword,
+        {
+          iterations: DEFAULT_KDF_ITERATIONS,
+          kind: VAULT_KIND,
+          extractable: true,
+        }
+      );
+
+      const preCheck = await decryptWithKey(envelope, newKey, {
+        expectedKind: VAULT_KIND,
+      });
+      if (
+        !Array.isArray(preCheck?.accounts) ||
+        preCheck.accounts.length !== sanitizedAccounts.length
+      ) {
+        return { ok: false, error: 'Verification of re-encrypted vault failed.' };
+      }
+
+      await chrome.storage.local.set({ vaultNext: envelope });
+      const { vaultNext } = await chrome.storage.local.get('vaultNext');
+      const persistedCheck = await decryptWithKey(vaultNext, newKey, {
+        expectedKind: VAULT_KIND,
+      });
+      if (
+        !Array.isArray(persistedCheck?.accounts) ||
+        persistedCheck.accounts.length !== sanitizedAccounts.length
+      ) {
+        await chrome.storage.local.remove('vaultNext');
+        return { ok: false, error: 'Atomic vault write verification failed.' };
+      }
+
+      let newJwk = null;
+      try {
+        newJwk = await exportSessionKey(newKey);
+        const nextRecovery = await encryptWithPassword(
+          { jwk: newJwk, kdfMeta: newKdfMeta },
+          normalizedKey,
+          { iterations: DEFAULT_KDF_ITERATIONS, kind: RECOVERY_KIND, extractable: false }
+        );
+        // The old hint described the forgotten password, so it is always replaced.
+        await chrome.storage.local.set({
+          vault: envelope,
+          recoveryRecord: nextRecovery.envelope,
+          settings: { ...(await getSettings()), passwordHint },
+        });
+      } finally {
+        if (newJwk && typeof newJwk === 'object') newJwk.k = '';
+        await chrome.storage.local.remove('vaultNext').catch(() => {});
+      }
+
+      await forgetPin();
+      // An unconfirmed key was made for the old vault key, so it cannot open the vault any more.
+      await chrome.storage.local.remove(['preRestoreSnapshot', 'recoveryPending']);
+      await clearAuthFailures('authThrottle');
+
+      recentVerifiedAt = Date.now();
+      await setSessionKey(newKey, newKdfMeta);
+      newKey = null;
+
+      return {
+        ok: true,
+        accounts: await toPublicAccounts(sanitizedAccounts),
+        recovery: await recoveryStatus(),
+        newerKeyDropped: usedOlderKey,
+        pin: await pinStatus(),
+        settings: await getSettings(),
+      };
+    }
+
     case 'VAULT_PIN_UNLOCK': {
       const vault = await getVaultEnvelope();
       if (!vault) return { ok: false, error: 'Vault is not initialized.' };
-      const { pinRecord } = await chrome.storage.local.get('pinRecord');
-      const { pinUnlock } = await chrome.storage.session.get('pinUnlock');
-      if (!pinRecord || !pinUnlock?.envelope || !(Number(pinUnlock.attemptsLeft) > 0)) {
-        await chrome.storage.session.remove('pinUnlock');
-        return { ok: false, pinUnavailable: true, error: 'Unlock with your master password.' };
-      }
-      // Count the attempt before checking it, so stopping the worker mid-check gives no free tries.
-      const attemptsLeft = Number(pinUnlock.attemptsLeft) - 1;
-      if (attemptsLeft > 0) {
-        await chrome.storage.session.set({ pinUnlock: { envelope: pinUnlock.envelope, attemptsLeft } });
-      } else {
-        await chrome.storage.session.remove('pinUnlock');
-      }
-      const pin = typeof message.pin === 'string' ? message.pin : '';
-      let opened = null;
-      try {
-        if (!/^\d{5,8}$/.test(pin)) throw new Error('bad PIN');
-        opened = await decryptWithPassword(pinUnlock.envelope, pin, { expectedKind: PIN_UNLOCK_KIND });
-        const key = await importSessionKey(opened.data.jwk);
-        // The key must open this vault, not just decrypt.
-        const data = await decryptWithKey(vault, key, { expectedKind: VAULT_KIND });
-        await setSessionKeyFromJwk(opened.data.jwk, opened.data.kdfMeta);
-        // A PIN unlock never counts as a fresh master-password check (recentVerifiedAt stays unset).
-        await chrome.storage.session.set({ pinUnlock: { envelope: pinUnlock.envelope, attemptsLeft: PIN_ATTEMPTS } });
-        const rawAccounts = Array.isArray(data?.accounts) ? data.accounts : [];
-        return { ok: true, accounts: await toPublicAccounts(rawAccounts.map(sanitizeAccountRecord)) };
-      } catch {
-        if (attemptsLeft > 0) {
-          return {
-            ok: false,
-            pinAttemptsLeft: attemptsLeft,
-            error: `Wrong PIN. ${attemptsLeft} ${attemptsLeft === 1 ? 'try' : 'tries'} left before the master password is needed.`,
-          };
-        }
-        return { ok: false, pinUnavailable: true, error: 'Too many wrong PINs. Unlock with your master password.' };
-      } finally {
-        if (opened?.data?.jwk && typeof opened.data.jwk === 'object') opened.data.jwk.k = '';
-      }
+      const res = await verifyPinCore(vault, message.pin, { unlockSession: true });
+      if (!res.ok) return res;
+      const rawAccounts = Array.isArray(res.data?.accounts) ? res.data.accounts : [];
+      return { ok: true, accounts: await toPublicAccounts(rawAccounts.map(sanitizeAccountRecord)) };
     }
 
     case 'VAULT_CHECK_REAUTH': {
@@ -846,6 +1143,7 @@ async function handleMessage(rawMessage, sender = null) {
         remainingMs: recentlyVerified
           ? Math.max(0, RECENT_VERIFY_WINDOW_MS - (Date.now() - recentVerifiedAt))
           : 0,
+        pin: await pinStatus(),
       };
     }
 
@@ -863,6 +1161,22 @@ async function handleMessage(rawMessage, sender = null) {
       });
       if (!verified.ok) {
         return { ok: false, error: verified.error };
+      }
+      return { ok: true };
+    }
+
+    case 'VAULT_VERIFY_PIN': {
+      const vault = await getVaultEnvelope();
+      if (!vault) {
+        return { ok: false, error: 'Vault is not initialized.' };
+      }
+      const valid = await touchActivity();
+      if (!valid) {
+        return { ok: false, locked: true, error: 'Vault is locked.' };
+      }
+      const verified = await verifyPinCore(vault, message.pin, { unlockSession: false });
+      if (!verified.ok) {
+        return verified;
       }
       return { ok: true };
     }
@@ -888,6 +1202,8 @@ async function handleMessage(rawMessage, sender = null) {
       return {
         ok: true,
         accounts: await toPublicAccounts(accounts),
+        pin: await pinStatus(),
+        recovery: await recoveryStatus(),
       };
     }
 
@@ -1012,6 +1328,7 @@ async function handleMessage(rawMessage, sender = null) {
       const patchError = incomingAccountError(patch);
       if (patchError) return { ok: false, error: patchError };
       if (newSecretRaw !== prev.secret) {
+        // Overwriting a secret destroys it, like deleting the account, so a PIN is not enough.
         const auth = await verifyLowRiskReauth(message);
         if (!auth.ok) return auth;
       }
@@ -1213,6 +1530,9 @@ async function handleMessage(rawMessage, sender = null) {
       const newPassword = normalizePassword(message.newPassword);
       const passwordError = newMasterPasswordError(newPassword);
       if (passwordError) return { ok: false, error: passwordError };
+      const passwordHint = sanitizePasswordHint(message.passwordHint);
+      const hintError = passwordHintError(passwordHint, newPassword);
+      if (hintError) return { ok: false, error: hintError };
 
       // High-risk action: ALWAYS verify current password via fresh PBKDF2 derivation.
       const auth = await verifyFreshReauth(message, 'currentPassword');
@@ -1259,15 +1579,30 @@ async function handleMessage(rawMessage, sender = null) {
         return { ok: false, error: 'Atomic vault write verification failed.' };
       }
 
-      await chrome.storage.local.set({ vault: envelope });
+      // The old hint described the old password, so it is always replaced.
+      await chrome.storage.local.set({
+        vault: envelope,
+        settings: { ...(await getSettings()), passwordHint },
+      });
       await chrome.storage.local.remove('vaultNext');
+
+      const { set, pending } = await recoveryStatus();
+      const hadRecoveryKey = set || pending;
 
       // Invalidate session immediately on password change so new password is required.
       // This also removes any undo snapshot, which was encrypted under the old password,
-      // and the PIN, whose record was encrypted under the old vault key.
+      // the PIN record, and any recovery key wrapped under the old vault key.
+      await forgetRecoveryKey();
       await clearSessionKey({ forgetPin: true });
       await clearAuthFailures('authThrottle');
-      return { ok: true, locked: true };
+      return {
+        ok: true,
+        locked: true,
+        hadRecoveryKey,
+        recovery: await recoveryStatus(),
+        pin: await pinStatus(),
+        settings: await getSettings(),
+      };
     }
 
     case 'VAULT_RESET': {
@@ -1289,6 +1624,8 @@ async function handleMessage(rawMessage, sender = null) {
         'vaultNext',
         'preRestoreSnapshot',
         'pinRecord',
+        'recoveryRecord',
+        'recoveryPending',
       ]);
       await chrome.storage.local.set({ settings: { ...DEFAULT_SETTINGS } });
       return { ok: true };
@@ -1326,6 +1663,10 @@ async function handleMessage(rawMessage, sender = null) {
               Math.min(300, Math.round(Number(message.timeOffsetSeconds) || 0))
             )
           : current.timeOffsetSeconds;
+      const nextPasswordHint =
+        message.passwordHint !== undefined
+          ? sanitizePasswordHint(message.passwordHint)
+          : current.passwordHint;
 
       const securityChanged =
         (message.autoLockMinutes !== undefined &&
@@ -1334,7 +1675,8 @@ async function handleMessage(rawMessage, sender = null) {
           nextClipboard !== current.clipboardClearSeconds) ||
         (message.maskCodes !== undefined && nextMaskCodes !== current.maskCodes) ||
         (message.autoMaskAfterCopy !== undefined &&
-          nextAutoMask !== current.autoMaskAfterCopy);
+          nextAutoMask !== current.autoMaskAfterCopy) ||
+        nextPasswordHint !== current.passwordHint;
 
       const requiresFreshReauth =
         (message.autoLockMinutes !== undefined &&
@@ -1349,11 +1691,20 @@ async function handleMessage(rawMessage, sender = null) {
         (message.timeOffsetSeconds !== undefined &&
           nextTimeOffset !== current.timeOffsetSeconds);
 
-      if (hasVault && requiresFreshReauth) {
+      if (hasVault && nextPasswordHint && nextPasswordHint !== current.passwordHint) {
+        // The new hint is compared with the password, so the password itself must be typed.
+        if (typeof message.password !== 'string' || !message.password) {
+          return { ok: false, reauthRequired: true, error: 'Enter your master password to save a new hint.' };
+        }
         const auth = await verifyFreshReauth(message, 'password');
         if (!auth.ok) return auth;
+        const hintError = passwordHintError(nextPasswordHint, message.password);
+        if (hintError) return { ok: false, error: hintError };
+      } else if (hasVault && requiresFreshReauth) {
+        const auth = await verifyFreshReauth(message, 'password', { allowPin: true });
+        if (!auth.ok) return auth;
       } else if (hasVault && securityChanged) {
-        const auth = await verifyLowRiskReauth(message);
+        const auth = await verifyLowRiskReauth(message, { allowPin: true });
         if (!auth.ok) return auth;
       }
 
@@ -1384,6 +1735,7 @@ async function handleMessage(rawMessage, sender = null) {
           typeof message.language === 'string' && ALLOWED_LANGUAGES.has(message.language)
             ? message.language
             : current.language,
+        passwordHint: nextPasswordHint,
         lastBackupAt:
           typeof message.lastBackupAt === 'string' &&
           isBackupPageSender(sender) &&

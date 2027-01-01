@@ -340,7 +340,10 @@ export async function launchExtensionBrowser({ extDir, userDataDir, port = 9245 
       { method: 'PUT' }
     );
     const target = await targetRes.json();
-    return attachTarget(target, width, height);
+    const page = await attachTarget(target, width, height);
+    // Until the stylesheet has loaded nothing is hidden, so every view would count as visible.
+    await page.waitFor("location.protocol === 'chrome-extension:' && document.readyState === 'complete'", 20_000);
+    return page;
   }
 
   async function close() {

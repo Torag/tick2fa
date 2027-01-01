@@ -701,13 +701,30 @@ test('Full Chromium E2E: isolation guards, popup core flows, backup.html single 
         await page.selectOption('#autoLockSelect', '15');
         await page.selectOption('#clipboardClearSelect', '60');
         await page.click('#panel-security details.advanced-details:not(#pinSetupDetails) summary');
+        // Leaving the panel clears what was typed or generated in it.
+        await page.click('#changeGenPassphraseBtn');
+        assert.equal(await page.text('[data-passphrase-for="newMasterPw"] strong'), await fieldValue('newMasterPw'));
+        await page.click('#optionsBackBtn');
+        assert.equal(await fieldValue('newMasterPw'), '');
+        assert.equal(await page.text('[data-passphrase-for="newMasterPw"] strong'), '');
+        await page.click('[data-option-panel="security"]');
         await page.fill('#newMasterPw', masterPw2);
         await page.fill('#newMasterPwConfirm', masterPw2);
+        // A hint that repeats the password is refused without discarding the password.
+        await page.fill('#newMasterHint', 'new master vault 2026');
+        await page.click('#changePasswordForm button[type="submit"]');
+        await page.waitForVisible('#changePasswordError');
+        assert.match(await page.text('#changePasswordError'), /gives away too much/);
+        assert.equal(await page.isVisible('#reauthModal'), false);
+        assert.equal(await fieldValue('newMasterPw'), masterPw2);
+        await page.fill('#newMasterHint', 'Red notebook');
         await page.click('#changePasswordForm button[type="submit"]');
         await page.waitForVisible('#reauthModal');
         await page.fill('#reauthPassword', masterPw1);
         await page.click('#reauthSubmitBtn');
         await page.waitForVisible('#lockView');
+        await page.click('#showHintBtn');
+        assert.equal(await page.text('#lockHintBox'), 'Hint: Red notebook', 'the lock screen shows the new hint at once');
         // backupPage reacts via chrome.storage.onChanged when sessionKeyJwk is cleared!
         await backupPage.waitForVisible('#lockedNoticeCard');
         break;
@@ -730,6 +747,23 @@ test('Full Chromium E2E: isolation guards, popup core flows, backup.html single 
     await page.waitForVisible('#settingsModal');
     await page.click('[data-option-panel="security"]');
     await page.waitForVisible('#panel-security');
+    // At 125% the popup is shorter than this page, and Back and Close must stay on screen.
+    const titleBarReachable = await page.evaluate(`(async () => {
+      const root = document.documentElement;
+      const scale = root.dataset.scale;
+      root.dataset.scale = '125';
+      const sheet = document.querySelector('#settingsModal .sheet-panel');
+      await Promise.all(sheet.getAnimations().map((a) => a.finished));
+      const reachable = ['#optionsBackBtn', '#settingsModal .icon-btn[data-close-modal]'].map((selector) => {
+        const button = document.querySelector(selector);
+        const box = button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+      });
+      if (scale) root.dataset.scale = scale;
+      else delete root.dataset.scale;
+      return reachable;
+    })()`);
+    assert.deepEqual(titleBarReachable, [true, true]);
     assert.match(await page.text('#pinStatusText'), /^Off/);
     assert.equal(await page.isVisible('#removePinBtn'), false);
     await page.click('#pinSetupSummary');
@@ -763,6 +797,35 @@ test('Full Chromium E2E: isolation guards, popup core flows, backup.html single 
     await page.click('#pinUnlockSubmitBtn');
     await page.waitForVisible('#mainView');
     assert.equal(await page.evaluate("document.querySelectorAll('#accountList .account-card').length"), 4);
+
+    // Disabling & re-enabling code masking uses PIN when PIN is active
+    await page.click('#maskToggleBtn');
+    await page.waitForVisible('#reauthPin');
+    assert.equal(await page.isVisible('#reauthPassword'), false);
+    assert.match(await page.text('#reauthMessage'), /Enter your PIN to disable code masking/);
+    await page.fill('#reauthPin', '48273');
+    await page.click('#reauthSubmitBtn');
+    await page.waitFor("document.querySelector('#reauthModal').classList.contains('hidden')");
+    await page.waitFor("/^\\d{3}\\s\\d{3}$/.test(document.querySelector('#accountList .account-card .account-code')?.textContent?.trim() || '')");
+
+    await page.click('#maskToggleBtn');
+    await page.waitForVisible('#reauthPin');
+    await page.fill('#reauthPin', '48273');
+    await page.click('#reauthSubmitBtn');
+    await page.waitFor("document.querySelector('#reauthModal').classList.contains('hidden')");
+    await page.waitFor("(document.querySelector('#accountList .account-card .account-code')?.textContent || '').includes('•')");
+
+    // Replacing a secret key destroys the old one, so the PIN is not offered.
+    await page.evaluate("document.querySelector('#accountList .account-card:first-child .mini-btn[title=\"Edit\"]').click()");
+    await page.waitForVisible('#accountForm');
+    await page.fill('#accSecret', 'GEZDGNBVGY3TQOJQ');
+    await page.click('#saveAccountBtn');
+    await page.waitForVisible('#reauthPassword');
+    assert.equal(await page.isVisible('#reauthPin'), false);
+    assert.equal(await page.isVisible('#reauthUsePinBtn'), false);
+    await page.click('#reauthCancelBtn');
+    await page.click('#accountModal .icon-btn[data-close-modal="accountModal"]');
+    await page.waitFor("document.querySelector('#accountModal').classList.contains('hidden')");
 
     // The master password stays one click away on the lock screen.
     await page.fill('#searchInput', 'no such account');
@@ -800,7 +863,7 @@ test('Full Chromium E2E: isolation guards, popup core flows, backup.html single 
     assert.deepEqual(page.externalRequests, []);
     assert.deepEqual(backupPage.externalRequests, []);
 
-    // 10. Full browser restart -> session cleared, must unlock with masterPw2, 4 accounts intact!
+    // 10. Full browser restart -> session cleared, must unlock with masterPw2 once, 4 accounts intact!
     await page.close();
     await backupPage.close();
     await browser.close();
@@ -815,11 +878,55 @@ test('Full Chromium E2E: isolation guards, popup core flows, backup.html single 
     // After a browser restart the PIN cannot unlock: the master password is needed once.
     assert.equal(await page.isVisible('#pinLockForm'), false);
     assert.equal(await page.isVisible('#usePinBtn'), false);
-    assert.match(await page.text('#lockSubtitle'), /master password/);
+    assert.match(await page.text('#lockSubtitle'), /master password once/);
     await page.fill('#unlockPassword', masterPw2);
     await page.click('#unlockSubmitBtn');
     await page.waitForVisible('#mainView');
     assert.equal(await page.evaluate("document.querySelectorAll('#accountList .account-card').length"), 4);
+    // After that the same PIN works again.
+    await page.click('#overflowMenuBtn');
+    await page.waitForVisible('#overflowMenu');
+    await page.click('#lockBtn');
+    await page.waitForVisible('#pinLockForm');
+    await page.fill('#unlockPin', '48273');
+    await page.click('#pinUnlockSubmitBtn');
+    await page.waitForVisible('#mainView');
+
+    // Disabling & re-enabling code masking uses PIN when PIN is active
+    await page.click('#maskToggleBtn');
+    await page.waitForVisible('#reauthPin');
+    assert.equal(await page.isVisible('#reauthPassword'), false);
+    assert.match(await page.text('#reauthMessage'), /Enter your PIN to disable code masking/);
+    await page.fill('#reauthPin', '48273');
+    await page.click('#reauthSubmitBtn');
+    await page.waitFor("document.querySelector('#reauthModal').classList.contains('hidden')");
+    await page.waitFor("/^\\d{3}\\s\\d{3}$/.test(document.querySelector('#accountList .account-card .account-code')?.textContent?.trim() || '')");
+
+    await page.click('#maskToggleBtn');
+    await page.waitForVisible('#reauthPin');
+    await page.fill('#reauthPin', '48273');
+    await page.click('#reauthSubmitBtn');
+    await page.waitFor("document.querySelector('#reauthModal').classList.contains('hidden')");
+    await page.waitFor("(document.querySelector('#accountList .account-card .account-code')?.textContent || '').includes('•')");
+
+    // 5 wrong PINs require the master password, which re-arms the PIN.
+    await page.click('#overflowMenuBtn');
+    await page.waitForVisible('#overflowMenu');
+    await page.click('#lockBtn');
+    await page.waitForVisible('#pinLockForm');
+    for (let i = 0; i < 5; i += 1) {
+      await page.fill('#unlockPin', `9${i}817`);
+      await page.click('#pinUnlockSubmitBtn');
+      if (i < 4) {
+        await page.waitForVisible('#pinUnlockError');
+      } else {
+        await page.waitForVisible('#lockForm');
+      }
+    }
+    assert.match(await page.text('#unlockError'), /Too many wrong PINs/);
+    await page.fill('#unlockPassword', masterPw2);
+    await page.click('#unlockSubmitBtn');
+    await page.waitForVisible('#mainView');
 
     // F-02: the Backup tab opens and clears the clipboard while a clear reminder is pending.
     await page.evaluate("new Promise((r) => chrome.runtime.sendMessage({ type: 'SET_CLIPBOARD_DEADLINE', deadline: Date.now() - 1000 }, r))");
@@ -838,6 +945,99 @@ test('Full Chromium E2E: isolation guards, popup core flows, backup.html single 
     await page.waitForVisible('#lockView');
     // The master password unlocked once since the restart, so the PIN works again.
     await page.waitForVisible('#pinLockForm');
+
+    // Quick Access banner -> Recovery Key + Password Hint + Recover forgotten master password
+    await page.fill('#unlockPin', '48273');
+    await page.click('#pinUnlockSubmitBtn');
+    await page.waitForVisible('#mainView');
+    await page.waitForVisible('#quickRecoveryBtn');
+    await page.click('#quickRecoveryBtn');
+    await page.waitForVisible('#reauthModal');
+    await page.fill('#reauthPassword', masterPw2);
+    await page.click('#reauthSubmitBtn');
+    await page.waitForVisible('#recoveryKeyModal');
+    const firstKey = (await page.text('#recoveryKeyDisplay')).trim();
+    assert.match(firstKey, /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}(?:-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}){5}$/);
+    // Chrome closes the popup when another window is used, for example a password manager.
+    await page.close();
+    page = await browser.openPage('src/popup/popup.html', 360, 560);
+    await page.waitForVisible('#quickRecoveryBtn');
+    assert.equal(await page.text('#quickRecoveryBtn'), 'Finish Recovery Key');
+    await page.click('#quickRecoveryBtn');
+    await page.waitForVisible('#recoveryConfirmInput');
+    assert.match(await page.text('#recoveryStatusText'), /^Not finished/);
+    await page.fill('#recoveryConfirmInput', 'AAAA-BBBB-CCCC-DDDD-EEEE-FFFF');
+    await page.click('#recoveryConfirmBtn');
+    await page.waitForVisible('#recoveryConfirmError');
+    await page.fill('#recoveryConfirmInput', firstKey);
+    await page.click('#recoveryConfirmBtn');
+    await page.waitFor("document.querySelector('#recoveryStatusText').textContent.startsWith('On.')");
+    assert.equal(await page.isVisible('#recoveryConfirmForm'), false);
+
+    // Replacing it: a click beside the dialog does not close it, and copying starts the clipboard timer.
+    await page.click('#setupRecoveryKeyBtn');
+    await page.waitForVisible('#reauthModal');
+    await page.fill('#reauthPassword', masterPw2);
+    await page.click('#reauthSubmitBtn');
+    await page.waitForVisible('#recoveryKeyModal');
+    const recoveryKey = (await page.text('#recoveryKeyDisplay')).trim();
+    assert.notEqual(recoveryKey, firstKey);
+    await page.evaluate("document.querySelector('#recoveryKeyModal .modal-backdrop').click()");
+    assert.equal(await page.isVisible('#recoveryKeyModal'), true);
+    await page.click('#copyRecoveryKeyBtn');
+    await page.waitFor("new Promise((r) => chrome.storage.session.get('clipboardClearDeadline', (v) => r(v.clipboardClearDeadline > Date.now())))");
+    await page.click('#recoveryKeyDoneBtn');
+    await page.waitFor("document.querySelector('#recoveryKeyModal').classList.contains('hidden')");
+    assert.match(await page.text('#recoveryStatusText'), /^On\./);
+    assert.equal(await page.text('#recoveryKeyDisplay'), '');
+
+    // A new hint is compared with the master password, so the PIN is not offered.
+    await page.fill('#settingsHintInput', 'Blue bike 2026');
+    await page.click('#saveHintBtn');
+    await page.waitForVisible('#reauthPassword');
+    assert.equal(await page.isVisible('#reauthUsePinBtn'), false);
+    await page.fill('#reauthPassword', masterPw2);
+    await page.click('#reauthSubmitBtn');
+    await page.waitFor("document.querySelector('#toastText')?.textContent.includes('Password hint saved')");
+    await page.click('#settingsModal .icon-btn[data-close-modal="settingsModal"]');
+    await page.waitFor("document.querySelector('#settingsModal').classList.contains('hidden')");
+
+    await page.click('#overflowMenuBtn');
+    await page.waitForVisible('#overflowMenu');
+    await page.click('#lockBtn');
+    await page.waitForVisible('#pinLockForm');
+    await page.click('#useMasterPasswordBtn');
+    await page.waitForVisible('#showHintBtn');
+    await page.click('#showHintBtn');
+    await page.waitForVisible('#lockHintBox');
+    assert.equal(await page.text('#lockHintBox'), 'Hint: Blue bike 2026');
+
+    await page.click('#openRecoveryBtn');
+    await page.waitForVisible('#recoveryForm');
+    assert.equal(await fieldValue('recoveryNewHint'), '', 'the hint for the forgotten password is not carried over');
+    await page.click('#recoveryGenPassphraseBtn');
+    const genPhrase = await fieldValue('recoveryNewPw');
+    assert.equal(genPhrase.split('-').length, 8);
+    assert.equal(await page.text('[data-passphrase-for="recoveryNewPw"] strong'), genPhrase, 'the whole phrase is shown');
+    // The replaced key no longer works, and trying it does not lose the new password.
+    await page.fill('#recoveryKeyInput', firstKey);
+    await page.click('#recoverySubmitBtn');
+    await page.waitForVisible('#recoveryError');
+    assert.match(await page.text('#recoveryError'), /Incorrect recovery key/);
+    assert.equal(await fieldValue('recoveryNewPw'), genPhrase);
+    await page.fill('#recoveryKeyInput', recoveryKey);
+    await page.click('#recoverySubmitBtn');
+    await page.waitForVisible('#mainView');
+    assert.equal(await page.evaluate("document.querySelectorAll('#accountList .account-card').length"), 4);
+    assert.deepEqual(await page.evaluate("['recoveryKeyInput', 'recoveryNewPw', 'recoveryNewPwConfirm'].map((id) => document.getElementById(id).value)"), ['', '', '']);
+    assert.equal(await page.text('[data-passphrase-for="recoveryNewPw"] strong'), '');
+
+    await page.click('#overflowMenuBtn');
+    await page.waitForVisible('#overflowMenu');
+    await page.click('#lockBtn');
+    await page.waitForVisible('#lockView');
+    assert.equal(await page.isVisible('#showHintBtn'), false, 'the old hint is gone');
+
     await page.click('#forgotResetBtn');
     await page.waitForVisible('#confirmTypedInput');
     assert.equal(await page.evaluate("document.querySelector('#confirmOkBtn').disabled"), true);
@@ -847,9 +1047,14 @@ test('Full Chromium E2E: isolation guards, popup core flows, backup.html single 
     assert.equal(await page.evaluate("document.querySelector('#confirmOkBtn').disabled"), false);
     await page.click('#confirmOkBtn');
     await page.waitForVisible('#setupView');
+    await page.click('#setupGenPassphraseBtn');
+    const setupPhrase = await page.evaluate("document.querySelector('#setupPassword').value");
+    assert.equal(setupPhrase.split('-').length, 8);
+    assert.equal(await page.text('[data-passphrase-for="setupPassword"] strong'), setupPhrase);
     const afterReset = await page.evaluate('new Promise(r => chrome.storage.local.get(null, r))');
     assert.equal('vault' in afterReset, false);
     assert.equal('pinRecord' in afterReset, false, 'resetting the vault removes the PIN');
+    assert.equal('recoveryRecord' in afterReset || 'recoveryPending' in afterReset, false, 'resetting the vault removes the Recovery Key');
     assert.equal(await page.evaluate("new Promise(r => chrome.storage.session.get('pinUnlock', (o) => r('pinUnlock' in o)))"), false);
   } catch (err) {
     if (page) await page.screenshot(path.join(FAILURE_SHOT_DIR, 'popup-failure.png')).catch(() => {});

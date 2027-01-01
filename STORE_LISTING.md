@@ -26,13 +26,14 @@
     - Versioned encrypted `.authbackup` backups with header authentication and anti-downgrade verification.
     - Importing exports from Google Authenticator (`otpauth-migration://`, including multi-QR exports), `otpauth://` links, QR screenshots, and `.txt`/`.csv` files.
   • Optional PIN for quick daily unlocking (5–8 digits, off by default). The master password is still needed after Chrome restarts, after 5 wrong PINs, and for sensitive actions such as revealing secrets or exporting.
+  • Optional offline Recovery Key that you save yourself, to set a new master password if you forget it.
   • Privacy conveniences: code masking, configurable idle auto-lock, clipboard clearing while open or the next time you open Tick2FA, brute-force unlock throttling, and light/dark themes.
 
   PRIVACY & HONEST LIMITATIONS
   • Zero network access (`connect-src 'none'`), zero telemetry, zero analytics, zero cloud servers.
   • Not independently audited.
   • Not affiliated with Google, Microsoft, Authy, 1Password, or Bitwarden.
-  • Because everything stays encrypted on your device with no server, forgotten master or backup passwords cannot be recovered. Keep offline backups and your services' emergency recovery codes.
+  • Because your vault stays encrypted on your device with no server, we cannot recover forgotten passwords. Only a Recovery Key or an encrypted backup that you saved earlier can bring your accounts back. Keep offline backups and your services' emergency recovery codes.
   • Source code and reproducible build instructions are available at https://github.com/torag/tick2fa (Privacy: https://github.com/torag/tick2fa/blob/main/PRIVACY.md)
   ```
 
@@ -40,9 +41,9 @@
 
 ## 2. Permission Justifications (Chrome Web Store Developer Dashboard)
 
-- **`storage`:** Saves the user's AES-256-GCM encrypted TOTP vault and UI preferences in `chrome.storage.local`, and holds the unlocked session key (and, if the user turns on PIN unlock, that key encrypted with the PIN) strictly in browser memory via `chrome.storage.session`.
+- **`storage`:** Saves the user's AES-256-GCM encrypted TOTP vault, UI preferences and, if the user sets them up, encrypted PIN and Recovery Key records in `chrome.storage.local`, and holds the unlocked session key (and, if the user turns on PIN unlock, that key encrypted with the PIN) strictly in browser memory via `chrome.storage.session`.
 - **`activeTab`:** Reads the active tab's hostname only when the popup is opened to prioritize matching 2FA codes, and captures a one-time screenshot of the visible tab only when the user clicks "Select QR Area" (the user then boxes the QR code inside the popup) or "Scan Whole Tab".
-- **`clipboardWrite`:** Writes a clicked TOTP code (or explicitly confirmed export text) to the system clipboard and erases the clipboard after the configured delay while Tick2FA is open, the next time it opens, or via Clear now.
+- **`clipboardWrite`:** Writes a clicked TOTP code or newly created Recovery Key (or explicitly confirmed export text) to the system clipboard and erases the clipboard after the configured delay while Tick2FA is open, the next time it opens, or via Clear now.
 - **`alarms`:** Executes the configurable idle auto-lock, clipboard-clear deadline and undo-snapshot expiry alarms while the Manifest V3 service worker is inactive.
 - **No remote code:** Confirmed — `script-src 'self'`, `connect-src 'none'`, all scripts (`lib/jsqr.js`) bundled inside the ZIP.
 

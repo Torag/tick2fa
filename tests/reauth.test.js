@@ -787,6 +787,22 @@ test('Periods and digit counts out of range are refused, not silently changed', 
   assert.equal(kept.accounts[0].period, 300);
 });
 
+test('Accounts sent with a repeated ID get their own, so deleting one keeps the other', async () => {
+  const { chrome } = createPersistentMockChrome();
+  const bg = await loadFreshWorker(chrome);
+  const password = 'Repeated-Ids-Pw-2026!';
+  await bg.dispatchRuntimeMessage({ type: 'VAULT_SETUP', password }, TRUSTED);
+  await bg.dispatchRuntimeMessage({ type: 'VAULT_ADD_ACCOUNTS', accounts: [SAMPLE_ACC] }, TRUSTED);
+  const added = await bg.dispatchRuntimeMessage(
+    { type: 'VAULT_ADD_ACCOUNTS', accounts: [{ ...SAMPLE_ACC, issuer: 'Second' }, { ...SAMPLE_ACC, issuer: 'Third' }] },
+    BACKUP_PAGE
+  );
+  assert.equal(added.accounts[0].id, SAMPLE_ACC.id, 'the account already in the vault keeps its ID');
+  assert.equal(new Set(added.accounts.map((a) => a.id)).size, 3);
+  const deleted = await bg.dispatchRuntimeMessage({ type: 'VAULT_DELETE_ACCOUNT', accountId: SAMPLE_ACC.id, password }, TRUSTED);
+  assert.deepEqual(deleted.accounts.map((a) => a.issuer), ['Second', 'Third']);
+});
+
 test('F11: undo does not silently discard accounts added after the restore', async () => {
   const { chrome } = createPersistentMockChrome();
   const bg = await loadFreshWorker(chrome);

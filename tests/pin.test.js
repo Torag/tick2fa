@@ -115,18 +115,37 @@ test('Setting a PIN needs the vault unlocked, a fresh master password and a vali
   assert.equal((await send({ type: 'VAULT_SET_PIN', pin: PIN, password: MASTER })).locked, true);
 });
 
-test('Nothing in local storage opens with the PIN alone', async () => {
-  const { localStore, sessionStore } = await vaultWithPin();
-  const record = localStore.get('pinRecord');
-  assert.ok(record?.ciphertext, 'pinRecord is an encrypted envelope');
+/** Every encrypted envelope in a stored value, however deeply it is nested. */
+function envelopesIn(value, path = '') {
+  if (!value || typeof value !== 'object') return [];
+  const nested = Object.entries(value).flatMap(([k, v]) => envelopesIn(v, `${path}/${k}`));
+  return value.ciphertext ? [{ path, envelope: value }, ...nested] : nested;
+}
+
+/** Nothing on disk may open with the PIN, whatever key it is saved under. */
+async function assertPinOpensNothingOnDisk(localStore) {
   const localText = JSON.stringify([...localStore.entries()]);
-  assert.doesNotMatch(localText, /pinKeyJwk|"kty"|authenticator-pin-unlock/, 'no key material or PIN envelope on disk');
-  for (const [name, value] of localStore.entries()) {
-    if (value && typeof value === 'object' && value.ciphertext) {
-      await assert.rejects(decryptWithPassword(value, PIN), `${name} must not open with the PIN`);
-    }
+  assert.doesNotMatch(localText, /pinKeyJwk|"kty"|authenticator-pin-unlock|48273/, 'no key material, PIN or PIN envelope on disk');
+  const saved = envelopesIn(Object.fromEntries(localStore));
+  assert.ok(saved.length > 0);
+  for (const { path, envelope } of saved) {
+    await assert.rejects(decryptWithPassword(envelope, PIN), `${path} must not open with the PIN`);
   }
-  assert.ok(sessionStore.get('pinUnlock')?.envelope, 'the PIN envelope lives in session storage only');
+}
+
+test('Nothing in local storage opens with the PIN alone', async () => {
+  const v = await vaultWithPin();
+  assert.ok(v.localStore.get('pinRecord')?.ciphertext, 'pinRecord is an encrypted envelope');
+  assert.ok(v.sessionStore.get('pinUnlock')?.envelope, 'the PIN envelope lives in session storage only');
+  await assertPinOpensNothingOnDisk(v.localStore);
+
+  // Locking, a wrong PIN, a right PIN and a settings change write nothing of the kind either.
+  await v.send({ type: 'VAULT_LOCK' });
+  await v.send({ type: 'VAULT_PIN_UNLOCK', pin: '90817' });
+  await assertPinOpensNothingOnDisk(v.localStore);
+  assert.equal((await v.send({ type: 'VAULT_PIN_UNLOCK', pin: PIN })).ok, true);
+  assert.equal((await v.send({ type: 'SETTINGS_UPDATE', autoLockMinutes: 15, pin: PIN })).ok, true);
+  await assertPinOpensNothingOnDisk(v.localStore);
 });
 
 test('PIN unlocks after a lock, but never counts as a master-password check', async () => {
@@ -164,6 +183,7 @@ test('Five wrong PINs, even across worker restarts, require the master password'
   const parallel = await Promise.all(['90816', '90815', 'abcde'].map((pin) => v.send({ type: 'VAULT_PIN_UNLOCK', pin })));
   assert.deepEqual(parallel.map((r) => r.ok), [false, false, false]);
   assert.equal(parallel[2].pinUnavailable, true);
+  assert.match(parallel[2].error, /Too many wrong PINs/);
 
   const right = await v.send({ type: 'VAULT_PIN_UNLOCK', pin: PIN });
   assert.equal(right.ok, false, 'the correct PIN is refused once the tries are used up');
@@ -194,9 +214,51 @@ test('After Chrome restarts, the PIN needs one master-password unlock first', as
   const r = await v.send({ type: 'VAULT_PIN_UNLOCK', pin: PIN });
   assert.equal(r.ok, false);
   assert.equal(r.pinUnavailable, true);
+  assert.doesNotMatch(r.error, /wrong/i, 'no wrong PIN was entered, so none is reported');
   assert.equal((await v.send({ type: 'VAULT_UNLOCK', password: MASTER })).ok, true);
   await v.send({ type: 'VAULT_LOCK' });
   assert.equal((await v.send({ type: 'VAULT_PIN_UNLOCK', pin: PIN })).ok, true);
+});
+
+test('A PIN saved by a development build moves off the disk and keeps working', async () => {
+  // That build saved the vault key encrypted under the PIN next to the part encrypted under the vault key.
+  const v = await vaultWithPin();
+  const developmentRecord = (extra) => ({
+    version: 2, backup: v.localStore.get('pinRecord'), attemptsLeft: 5, ...extra,
+  });
+  const original = v.localStore.get('pinRecord');
+  const pinEnvelope = v.sessionStore.get('pinUnlock').envelope;
+  assert.equal((await decryptWithPassword(pinEnvelope, PIN)).data.jwk.kty, 'oct', 'this envelope opens with the PIN alone');
+
+  for (const record of [developmentRecord({ envelope: pinEnvelope }), developmentRecord({ attemptsLeft: 0 })]) {
+    v.localStore.set('pinRecord', record);
+    v.sessionStore.clear();
+    await v.restartWorker();
+    assert.deepEqual((await v.send({ type: 'VAULT_STATUS' })).pin, { set: true, ready: false, attemptsLeft: 0 });
+    assert.deepEqual(v.localStore.get('pinRecord'), original, 'reading the status is enough to clean the disk');
+    await assertPinOpensNothingOnDisk(v.localStore);
+    assert.equal((await v.send({ type: 'VAULT_UNLOCK', password: MASTER })).ok, true);
+    await v.send({ type: 'VAULT_LOCK' });
+    assert.equal((await v.send({ type: 'VAULT_PIN_UNLOCK', pin: PIN })).ok, true, 'the same PIN still works');
+    await v.send({ type: 'VAULT_LOCK' });
+  }
+
+  // Without the part encrypted under the vault key there is nothing to keep.
+  v.localStore.set('pinRecord', { version: 2, envelope: pinEnvelope, attemptsLeft: 5 });
+  assert.equal((await v.send({ type: 'VAULT_STATUS' })).pin.set, false);
+  assert.equal(v.localStore.has('pinRecord'), false);
+});
+
+test('Updating the extension cleans a development PIN record without opening the popup', async () => {
+  const v = await vaultWithPin();
+  const original = v.localStore.get('pinRecord');
+  v.localStore.set('pinRecord', { version: 2, envelope: v.sessionStore.get('pinUnlock').envelope, backup: original, attemptsLeft: 5 });
+  let onInstalled = null;
+  v.chrome.runtime.onInstalled = { addListener(fn) { onInstalled = fn; } };
+  await v.restartWorker();
+  onInstalled();
+  await v.send({ type: 'TOUCH_ACTIVITY' }); // Waits for the work queued before it.
+  assert.deepEqual(v.localStore.get('pinRecord'), original);
 });
 
 test('Changing the master password, resetting the vault or removing the PIN forgets it', async () => {
@@ -245,4 +307,44 @@ test('After idle auto-lock, the PIN reopens the vault and it stays open', async 
   const after = await v.send({ type: 'VAULT_STATUS' });
   assert.equal(after.locked, false, 'a PIN unlock restarts the idle timer');
   assert.match((await v.send({ type: 'VAULT_GET_CODES' })).codes['acc-1'].code, /^\d{6}$/);
+});
+
+test('PIN re-auth allows settings toggles like disabling code masking, but never high-risk actions', async () => {
+  const v = await vaultWithPin();
+  await v.send({ type: 'VAULT_LOCK' });
+  assert.equal((await v.send({ type: 'VAULT_PIN_UNLOCK', pin: PIN })).ok, true);
+
+  // Unauthenticated disable masking still fails
+  const unauth = await v.send({ type: 'SETTINGS_UPDATE', maskCodes: false });
+  assert.equal(unauth.ok, false);
+  assert.equal(unauth.reauthRequired, true);
+
+  // VAULT_VERIFY_PIN and SETTINGS_UPDATE with pin succeed
+  assert.equal((await v.send({ type: 'VAULT_VERIFY_PIN', pin: PIN })).ok, true);
+  const maskedOff = await v.send({ type: 'SETTINGS_UPDATE', maskCodes: false, pin: PIN });
+  assert.equal(maskedOff.ok, true, maskedOff.error);
+  assert.equal(maskedOff.settings.maskCodes, false);
+  const maskedOn = await v.send({ type: 'SETTINGS_UPDATE', maskCodes: true, pin: PIN });
+  assert.equal(maskedOn.ok, true);
+  assert.equal(maskedOn.settings.maskCodes, true);
+
+  // High-risk actions reject pin even when passed explicitly
+  assert.equal((await v.send({ type: 'VAULT_REVEAL_SECRET', accountId: 'acc-1', pin: PIN })).ok, false);
+  assert.equal((await v.send({ type: 'VAULT_DELETE_ACCOUNT', accountId: 'acc-1', pin: PIN })).ok, false);
+});
+
+test('The PIN cannot replace a secret key, but the name can still be edited', async () => {
+  const v = await vaultWithPin();
+  await v.send({ type: 'VAULT_LOCK' });
+  assert.equal((await v.send({ type: 'VAULT_PIN_UNLOCK', pin: PIN })).ok, true);
+  const edit = { id: 'acc-1', issuer: 'Example', name: 'alice@example.com' };
+  const replace = { type: 'VAULT_UPDATE_ACCOUNT', account: { ...edit, secret: 'GEZDGNBVGY3TQOJQ' } };
+  for (const refused of [await v.send(replace), await v.send({ ...replace, pin: PIN })]) {
+    assert.equal(refused.ok, false);
+    assert.equal(refused.reauthRequired, true);
+  }
+  assert.equal((await v.send({ type: 'VAULT_UPDATE_ACCOUNT', account: { ...edit, name: 'bob@example.com' } })).ok, true);
+  assert.equal((await v.send({ type: 'VAULT_REVEAL_SECRET', accountId: 'acc-1', password: MASTER })).secret, 'JBSWY3DPEHPK3PXP');
+  assert.equal((await v.send({ ...replace, password: MASTER })).ok, true);
+  assert.equal((await v.send({ type: 'VAULT_REVEAL_SECRET', accountId: 'acc-1', password: MASTER })).secret, 'GEZDGNBVGY3TQOJQ');
 });
